@@ -19,8 +19,12 @@
   --chip-bg: #ffffff;
   --chip-active-bg: #191919;
   --chip-active-fg: #ffffff;
-  --s-dd373: #257de0;
-  --s-7881: #f47230;
+  --s1: #257de0;  /* 普通 */
+  --s2: #f47230;  /* PVP */
+  --s3: #00b894;  /* 角色扮演 */
+  --s4: #f2a600;  /* 角色扮演pvp */
+  --s5: #ee7fac;  /* 部落系 */
+  --s6: #6a4ce2;  /* 联盟系 */
   --card-shadow: 0 1px 3px rgba(11, 11, 11, 0.06);
   --bg-glow1: rgba(37, 125, 224, 0.07);
   --bg-glow2: rgba(244, 114, 48, 0.05);
@@ -37,8 +41,12 @@
   --chip-bg: #1d2026;
   --chip-active-bg: #efefef;
   --chip-active-fg: #0b0b0b;
-  --s-dd373: #338ced;
-  --s-7881: #e76624;
+  --s1: #338ced;
+  --s2: #e76624;
+  --s3: #00a888;
+  --s4: #d28e05;
+  --s5: #e24d8b;
+  --s6: #9887ef;
   --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
   --bg-glow1: rgba(51, 140, 237, 0.10);
   --bg-glow2: rgba(231, 102, 36, 0.07);
@@ -101,10 +109,21 @@ select.dd:hover { border-color: var(--axis); }
 .tile .u { color: var(--text-secondary); font-size: 14px; margin-left: 2px; }
 .chart-card { padding: 14px 18px 10px; margin-top: 4px; }
 .chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 8px; }
+.tabs { display: flex; gap: 8px; }
+.tab {
+  border: 1px solid var(--border); background: var(--chip-bg); color: var(--text-secondary);
+  border-radius: 8px; padding: 7px 22px; font-size: 16px; cursor: pointer;
+  font-family: inherit; font-weight: 500;
+}
+.tab.on {
+  background: var(--chip-active-bg); color: var(--chip-active-fg);
+  border-color: transparent; font-weight: 600;
+}
+.tab:hover { border-color: var(--axis); }
 .chart-note { color: var(--text-secondary); font-size: 14px; }
 #chart {
   width: 100%;
-  height: clamp(480px, calc(100vh - 340px), 900px);
+  height: clamp(480px, calc(100vh - 360px), 900px);
 }
 details {
   background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
@@ -157,6 +176,7 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
 
   <div class="chart-card card">
     <div class="chart-head">
+      <div class="tabs" id="siteTabs"></div>
       <span class="chart-note" id="chartNote"></span>
     </div>
     <div id="chart"></div>
@@ -181,8 +201,7 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
 
 <script>
 const SITE_NAMES = { "dd373": "DD373", "7881": "7881" };
-const SITE_ORDER = ["dd373", "7881"];
-const state = { server: "PVP", faction: "部落" };
+const state = { activeSite: "7881", server: "PVP", faction: "部落" };
 let chart = null;
 let DATA = null;
 
@@ -193,14 +212,21 @@ function cssVar(name) {
 }
 function palette() {
   return {
-    dd: cssVar("--s-dd373"), t8: cssVar("--s-7881"),
+    s1: cssVar("--s1"), s2: cssVar("--s2"), s3: cssVar("--s3"), s4: cssVar("--s4"),
+    s5: cssVar("--s5"), s6: cssVar("--s6"),
     text: cssVar("--text-primary"), text2: cssVar("--text-secondary"),
     grid: cssVar("--grid"), axis: cssVar("--axis"), surface: cssVar("--surface-1"),
   };
 }
-function siteColor(site) {
+function comboColor(comboName) {
   const c = palette();
-  return site === "dd373" ? c.dd : c.t8;
+  if (comboName.startsWith("普通")) return c.s1;
+  if (comboName.startsWith("PVP")) return c.s2;
+  if (comboName.startsWith("角色扮演pvp")) return c.s4;
+  if (comboName.startsWith("角色扮演")) return c.s3;
+  if (comboName.endsWith("部落")) return c.s5;
+  if (comboName.endsWith("联盟")) return c.s6;
+  return c.s1;
 }
 
 async function loadData() {
@@ -223,6 +249,7 @@ function seriesForSite(site) {
 function fmt(v) { return v == null ? "—" : v.toFixed(4); }
 
 function renderAll() {
+  renderTabs();
   renderTiles();
   renderChart();
   renderTable();
@@ -231,23 +258,40 @@ function renderAll() {
   $("#empty").hidden = hasData;
 }
 
-function renderTiles() {
-  const per = {};
-  const allVals = [];
-  SITE_ORDER.forEach(site => {
-    const m = seriesForSite(site);
-    per[site] = { latest: null };
-    if (!m.series) return;
-    m.series.points.forEach(p => allVals.push(p[1]));
-    if (m.series.points.length) {
-      per[site].latest = m.series.points[m.series.points.length - 1][1];
-    }
+function renderTabs() {
+  const tabs = $("#siteTabs");
+  tabs.innerHTML = "";
+  ["7881", "dd373"].forEach(site => {
+    const b = document.createElement("button");
+    b.className = "tab" + (state.activeSite === site ? " on" : "");
+    b.textContent = SITE_NAMES[site];
+    b.onclick = () => {
+      if (state.activeSite === site) return;
+      state.activeSite = site;
+      renderTabs();
+      renderAll();
+    };
+    tabs.appendChild(b);
   });
+}
+
+function renderTiles() {
+  const m = seriesForSite(state.activeSite);
+  let latest = null, latestMed = null, lo = null, hi = null;
+  if (m.series && m.series.points.length) {
+    const pts = m.series.points;
+    const lp = pts[pts.length - 1];
+    latest = lp[1];
+    latestMed = lp[2];
+    const vals = pts.map(p => p[1]);
+    lo = Math.min(...vals);
+    hi = Math.max(...vals);
+  }
   const items = [
-    { k: "DD373 当前最低", v: fmt(per.dd373.latest) },
-    { k: "7881 当前最低", v: fmt(per["7881"].latest) },
-    { k: "30天最低", v: fmt(allVals.length ? Math.min(...allVals) : null) },
-    { k: "30天最高", v: fmt(allVals.length ? Math.max(...allVals) : null) },
+    { k: "当前最低单价", v: fmt(latest) },
+    { k: "当前中位单价", v: fmt(latestMed) },
+    { k: "30天最低", v: fmt(lo) },
+    { k: "30天最高", v: fmt(hi) },
   ];
   $("#tiles").innerHTML = items.map(t =>
     `<div class="tile card"><div class="k">${t.k}</div>` +
@@ -256,41 +300,34 @@ function renderTiles() {
 
 function buildOption() {
   const p = palette();
+  const m = seriesForSite(state.activeSite);
   const series = [];
-  SITE_ORDER.forEach(site => {
-    const m = seriesForSite(site);
-    if (!m.series || !m.series.points.length) return;
-    const color = siteColor(site);
+  if (m.series && m.series.points.length) {
+    const color = comboColor(comboName());
     series.push({
-      name: SITE_NAMES[site] + (m.fallback ? "（全阵营）" : ""),
+      name: m.fallback ? comboName() + "（全阵营）" : comboName(),
       type: "line",
       data: m.series.points.map(pt => [pt[0], pt[1]]),
       lineStyle: { width: 2, color },
       itemStyle: { color },
-      symbol: "none",
-      emphasis: { focus: "series" },
+      showSymbol: m.series.points.length < 48,
+      symbolSize: 7,
+      emphasis: { focus: "self", scale: 1.6 },
       endLabel: {
         show: true,
-        formatter: (params) => {
-          const v = params.value[1];
-          return `${SITE_NAMES[site]}${m.fallback ? "(全)" : ""} ${Number(v).toFixed(4)}`;
-        },
+        formatter: (params) => `${Number(params.value[1]).toFixed(4)}`,
         color: p.text2,
         fontSize: 14,
         labelLayout: { hideOverlap: true },
       },
     });
-  });
+  }
   return {
     animation: false,
     backgroundColor: p.surface,
     textStyle: { color: p.text, fontFamily: "system-ui, 'Segoe UI', 'Microsoft YaHei', sans-serif" },
-    grid: { left: 8, right: 130, top: 36, bottom: 6, containLabel: true },
-    legend: series.length >= 2 ? {
-      show: true, top: 2, right: 8,
-      itemWidth: 14, itemHeight: 2,
-      textStyle: { color: p.text2, fontSize: 14 },
-    } : { show: false },
+    grid: { left: 8, right: 90, top: 36, bottom: 6, containLabel: true },
+    legend: { show: false },
     tooltip: {
       trigger: "axis",
       axisPointer: { type: "line", lineStyle: { color: p.axis } },
@@ -298,9 +335,9 @@ function buildOption() {
       borderColor: p.axis,
       textStyle: { color: p.text, fontSize: 14 },
       formatter: function (params) {
-        const lines = params.map(x =>
-          `${x.marker}${x.seriesName}：<b>${Number(x.value[1]).toFixed(4)}</b> 元/金`);
-        return [params[0].value[0], ...lines].join("<br>");
+        const x = params[0];
+        return `${x.value[0]}<br>${x.marker}${x.seriesName}：` +
+               `<b>${Number(x.value[1]).toFixed(4)}</b> 元/金`;
       },
     },
     xAxis: {
@@ -335,7 +372,8 @@ function renderChart() {
 function renderTable() {
   const combo = comboName();
   const rows = (DATA.table || []).filter(r =>
-    r.server_type === combo || r.server_type === state.server);
+    r.site === state.activeSite &&
+    (r.server_type === combo || r.server_type === state.server));
   $("#tbl tbody").innerHTML = rows.map(r =>
     `<tr><td>${r.hour}</td><td>${SITE_NAMES[r.site] || r.site}</td><td>${r.server_type}</td>` +
     `<td class="num">${r.mn != null ? r.mn.toFixed(4) : "—"}</td>` +
