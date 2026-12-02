@@ -79,6 +79,17 @@ header .spacer { flex: 1; }
   background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--card-shadow);
 }
+.nav { display: flex; gap: 8px; margin: 14px 0; }
+.navtab {
+  border: 1px solid var(--border); background: var(--chip-bg); color: var(--text-secondary);
+  border-radius: 8px; padding: 8px 26px; font-size: 17px; cursor: pointer;
+  font-family: inherit; font-weight: 500;
+}
+.navtab.on {
+  background: var(--chip-active-bg); color: var(--chip-active-fg);
+  border-color: transparent; font-weight: 600;
+}
+.navtab:hover { border-color: var(--axis); }
 .filters {
   display: flex; flex-wrap: wrap; gap: 24px; align-items: center;
   margin: 14px 0; padding: 12px 18px;
@@ -140,63 +151,141 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
 .empty {
   color: var(--text-secondary); text-align: center; padding: 48px 0; font-size: 16px;
 }
+/* ---- 附魔 ---- */
+.ench-search { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ench-search input {
+  background: var(--chip-bg); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: 8px;
+  padding: 9px 16px; font-size: 16px; font-family: inherit; min-width: 240px;
+}
+.ench-search input:focus { outline: none; border-color: var(--axis); }
+.slotchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.slotchip {
+  border: 1px solid var(--border); background: var(--chip-bg); color: var(--text-primary);
+  border-radius: 999px; padding: 5px 14px; font-size: 14px; cursor: pointer;
+  font-family: inherit;
+}
+.slotchip.on {
+  background: var(--chip-active-bg); color: var(--chip-active-fg);
+  border-color: transparent; font-weight: 600;
+}
+.ench-layout {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  gap: 14px; align-items: start;
+}
+@media (max-width: 900px) { .ench-layout { grid-template-columns: 1fr; } }
+.ench-list { padding: 14px 16px; max-height: 70vh; overflow-y: auto; }
+.rx {
+  border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 14px; margin-bottom: 10px; cursor: pointer;
+  background: var(--chip-bg);
+}
+.rx:hover { border-color: var(--axis); }
+.rx.sel { border-color: var(--s2); box-shadow: inset 3px 0 0 var(--s2); }
+.rx .rx-name { font-size: 16px; font-weight: 600; }
+.rx .rx-slot {
+  display: inline-block; font-size: 12px; color: var(--text-secondary);
+  border: 1px solid var(--border); border-radius: 4px; padding: 1px 8px; margin-left: 8px;
+}
+.rx .rx-skill { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
+.rx .rx-mats { font-size: 14px; margin-top: 4px; color: var(--text-primary); }
+.ench-cart { padding: 14px 18px; position: sticky; top: 14px; }
+.ench-cart h3 { margin: 12px 0 6px; font-size: 16px; }
+.ench-cart ul { margin: 0; padding-left: 20px; font-size: 15px; }
+.ench-cart li { margin: 3px 0; }
+.cart-empty { color: var(--text-secondary); font-size: 14px; }
+.copybtn {
+  width: 100%; margin-top: 14px; padding: 10px; font-size: 16px; cursor: pointer;
+  background: var(--s2); color: #fff; border: none; border-radius: 8px; font-family: inherit;
+}
+.copybtn:disabled { opacity: 0.4; cursor: default; }
+.copied-hint { color: var(--delta-up); font-size: 14px; margin-top: 6px; min-height: 20px; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <h1>金价监控</h1>
-    <span class="sub">魔兽世界:无限 · 国服 · 元/金（越低越便宜）</span>
+    <h1>魔兽世界:无限</h1>
     <span class="sub" id="updated"></span>
     <span class="spacer"></span>
     <button class="icon-btn" id="themeBtn" title="切换明暗主题">浅色模式</button>
     <button class="icon-btn" id="refreshBtn" title="立即刷新">刷新</button>
   </header>
 
-  <div class="filters card">
-    <div class="fgroup">
-      <span class="glabel">游戏服</span>
-      <select class="dd" id="serverSel">
-        <option value="PVP" selected>PVP</option>
-        <option value="普通">普通</option>
-        <option value="角色扮演">角色扮演</option>
-        <option value="角色扮演pvp">角色扮演pvp</option>
-      </select>
+  <div class="nav">
+    <button class="navtab on" id="navGold">金价</button>
+    <button class="navtab" id="navEnchant">附魔</button>
+  </div>
+
+  <!-- ============ 金价 ============ -->
+  <div id="sectionGold">
+    <div class="filters card">
+      <div class="fgroup">
+        <span class="glabel">游戏服</span>
+        <select class="dd" id="serverSel">
+          <option value="PVP" selected>PVP</option>
+          <option value="普通">普通</option>
+          <option value="角色扮演">角色扮演</option>
+          <option value="角色扮演pvp">角色扮演pvp</option>
+        </select>
+      </div>
+      <div class="fgroup">
+        <span class="glabel">阵营</span>
+        <select class="dd" id="factionSel">
+          <option value="部落" selected>部落</option>
+          <option value="联盟">联盟</option>
+        </select>
+      </div>
     </div>
-    <div class="fgroup">
-      <span class="glabel">阵营</span>
-      <select class="dd" id="factionSel">
-        <option value="部落" selected>部落</option>
-        <option value="联盟">联盟</option>
-      </select>
+
+    <div class="tiles" id="tiles"></div>
+
+    <div class="chart-card card">
+      <div class="chart-head">
+        <div class="tabs" id="siteTabs"></div>
+        <span class="chart-note" id="chartNote"></span>
+      </div>
+      <div id="chart"></div>
+    </div>
+
+    <div class="empty" id="empty" hidden>暂无数据，稍后再来看看～</div>
+
+    <details id="tableWrap">
+      <summary>数据表格（最近小时明细）</summary>
+      <div style="overflow-x:auto">
+        <table id="tbl">
+          <thead><tr><th>时间</th><th>站点</th><th>游戏服</th>
+          <th class="num">最低(元/金)</th><th class="num">中位(元/金)</th>
+          <th class="num">挂单总数</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </details>
+  </div>
+
+  <!-- ============ 附魔 ============ -->
+  <div id="sectionEnchant" hidden>
+    <div class="filters card ench-search">
+      <span class="glabel">搜索</span>
+      <input type="text" id="enchSearch" placeholder="输入附魔名或部位，如：护腕 / 耐力 / 武器…">
+      <span class="glabel">部位</span>
+      <div class="slotchips" id="slotChips"></div>
+    </div>
+
+    <div class="ench-layout">
+      <div class="ench-list card" id="enchList"></div>
+      <div class="ench-cart card" id="enchCart">
+        <h3>已选附魔</h3>
+        <div id="cartSelected" class="cart-empty">点左侧附魔卡片选择，可多选</div>
+        <h3>合计材料</h3>
+        <div id="cartMats" class="cart-empty">—</div>
+        <button class="copybtn" id="copyBtn" disabled>复制材料清单</button>
+        <div class="copied-hint" id="copiedHint"></div>
+      </div>
     </div>
   </div>
 
-  <div class="tiles" id="tiles"></div>
-
-  <div class="chart-card card">
-    <div class="chart-head">
-      <div class="tabs" id="siteTabs"></div>
-      <span class="chart-note" id="chartNote"></span>
-    </div>
-    <div id="chart"></div>
-  </div>
-
-  <div class="empty" id="empty" hidden>暂无数据，稍后再来看看～</div>
-
-  <details id="tableWrap">
-    <summary>数据表格（最近小时明细）</summary>
-    <div style="overflow-x:auto">
-      <table id="tbl">
-        <thead><tr><th>时间</th><th>站点</th><th>游戏服</th>
-        <th class="num">最低(元/金)</th><th class="num">中位(元/金)</th>
-        <th class="num">挂单总数</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-  </details>
-
-  <footer>数据来源：DD373 / 7881 公开挂单页 · 每小时自动更新 · 数据仅供个人参考，交易有风险</footer>
+  <footer>数据来源：DD373 / 7881 公开挂单页 · 配方数据整理自 wowhandbook · 每小时自动更新 · 数据仅供个人参考，交易有风险</footer>
 </div>
 
 <script>
@@ -204,6 +293,8 @@ const SITE_NAMES = { "dd373": "DD373", "7881": "7881" };
 const state = { activeSite: "7881", server: "PVP", faction: "部落" };
 let chart = null;
 let DATA = null;
+let ENCH = null;
+let enchState = { q: "", slot: "全部", selected: new Set() };
 
 const $ = (s) => document.querySelector(s);
 
@@ -235,6 +326,8 @@ async function loadData() {
   DATA = await r.json();
 }
 
+/* ---------------- 金价 ---------------- */
+
 function comboName() { return state.server + state.faction; }
 
 function seriesForSite(site) {
@@ -248,7 +341,7 @@ function seriesForSite(site) {
 
 function fmt(v) { return v == null ? "—" : v.toFixed(4); }
 
-function renderAll() {
+function renderGold() {
   renderTabs();
   renderTiles();
   renderChart();
@@ -269,7 +362,7 @@ function renderTabs() {
       if (state.activeSite === site) return;
       state.activeSite = site;
       renderTabs();
-      renderAll();
+      renderGold();
     };
     tabs.appendChild(b);
   });
@@ -381,11 +474,145 @@ function renderTable() {
     `<td class="num">${r.total != null ? r.total : "—"}</td></tr>`).join("");
 }
 
-// ---- 下拉框 ----
-$("#serverSel").onchange = (e) => { state.server = e.target.value; renderAll(); };
-$("#factionSel").onchange = (e) => { state.faction = e.target.value; renderAll(); };
+/* ---------------- 附魔 ---------------- */
 
-// ---- 主题 ----
+async function loadEnchants() {
+  if (ENCH) return;
+  const r = await fetch("enchants.json?t=" + Date.now());
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  ENCH = await r.json();
+}
+
+function enchSlots() {
+  const c = new Map();
+  (ENCH.recipes || []).forEach(r => c.set(r.slot, (c.get(r.slot) || 0) + 1));
+  return [...c.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]);
+}
+
+function renderSlotChips() {
+  const slots = enchSlots();
+  const wrap = $("#slotChips");
+  wrap.innerHTML = "";
+  ["全部", ...slots].forEach(s => {
+    const b = document.createElement("button");
+    b.className = "slotchip" + (enchState.slot === s ? " on" : "");
+    b.textContent = s;
+    b.onclick = () => {
+      enchState.slot = s;
+      renderSlotChips();
+      renderEnchList();
+    };
+    wrap.appendChild(b);
+  });
+}
+
+function enchFiltered() {
+  const q = enchState.q.trim().toLowerCase();
+  return (ENCH.recipes || []).filter(r => {
+    if (enchState.slot !== "全部" && r.slot !== enchState.slot) return false;
+    if (!q) return true;
+    return r.name.toLowerCase().includes(q) || r.slot.toLowerCase().includes(q);
+  });
+}
+
+function renderEnchList() {
+  const list = enchFiltered();
+  const wrap = $("#enchList");
+  if (!list.length) {
+    wrap.innerHTML = `<div class="cart-empty">没有匹配的附魔</div>`;
+    return;
+  }
+  wrap.innerHTML = list.map(r => {
+    const mats = r.materials.map(m => `${m.name}×${m.qty}`).join("、");
+    const sk = r.skill ? `黄${r.skill.yellow} · 绿${r.skill.green} · 灰${r.skill.grey}` : "";
+    const sel = enchState.selected.has(r.id) ? " sel" : "";
+    return `<div class="rx${sel}" data-id="${r.id}">
+      <div><span class="rx-name">${r.name}</span><span class="rx-slot">${r.slot}</span></div>
+      ${sk ? `<div class="rx-skill">${sk}</div>` : ""}
+      <div class="rx-mats">${mats}</div>
+    </div>`;
+  }).join("");
+  wrap.querySelectorAll(".rx").forEach(el => {
+    el.onclick = () => {
+      const id = parseInt(el.dataset.id, 10);
+      enchState.selected.has(id) ? enchState.selected.delete(id) : enchState.selected.add(id);
+      renderEnchList();
+      renderCart();
+    };
+  });
+}
+
+function renderCart() {
+  const sel = [...enchState.selected].map(id =>
+    (ENCH.recipes || []).find(r => r.id === id)).filter(Boolean);
+  const selBox = $("#cartSelected");
+  if (!sel.length) {
+    selBox.innerHTML = `<span class="cart-empty">点左侧附魔卡片选择，可多选</span>`;
+  } else {
+    selBox.innerHTML = `<ul>` + sel.map(r =>
+      `<li>${r.name}（${r.slot}）</li>`).join("") + `</ul>`;
+  }
+  const totals = new Map();
+  sel.forEach(r => r.materials.forEach(m =>
+    totals.set(m.name, (totals.get(m.name) || 0) + m.qty)));
+  const matsBox = $("#cartMats");
+  if (!totals.size) {
+    matsBox.innerHTML = `<span class="cart-empty">—</span>`;
+  } else {
+    matsBox.innerHTML = `<ul>` + [...totals.entries()].map(([n, q]) =>
+      `<li>${n} × ${q}</li>`).join("") + `</ul>`;
+  }
+  $("#copyBtn").disabled = !sel.length;
+}
+
+function copyList() {
+  const sel = [...enchState.selected].map(id =>
+    (ENCH.recipes || []).find(r => r.id === id)).filter(Boolean);
+  if (!sel.length) return;
+  const totals = new Map();
+  sel.forEach(r => r.materials.forEach(m =>
+    totals.set(m.name, (totals.get(m.name) || 0) + m.qty)));
+  const lines = ["【附魔材料清单】"];
+  sel.forEach(r => {
+    lines.push(`${r.name}：${r.materials.map(m => `${m.name}×${m.qty}`).join("、")}`);
+  });
+  lines.push("合计需要购买：");
+  totals.forEach((q, n) => lines.push(`${n} × ${q}`));
+  const text = lines.join("\n");
+  navigator.clipboard.writeText(text).then(() => {
+    $("#copiedHint").textContent = "已复制，去微信粘贴给朋友吧";
+    setTimeout(() => { $("#copiedHint").textContent = ""; }, 3000);
+  }).catch(() => {
+    $("#copiedHint").textContent = text;
+  });
+}
+
+function renderEnchantSection() {
+  renderSlotChips();
+  renderEnchList();
+  renderCart();
+}
+
+/* ---------------- 导航/主题 ---------------- */
+
+function switchSection(section) {
+  const isGold = section === "gold";
+  $("#navGold").classList.toggle("on", isGold);
+  $("#navEnchant").classList.toggle("on", !isGold);
+  $("#sectionGold").hidden = !isGold;
+  $("#sectionEnchant").hidden = isGold;
+  if (!isGold && !ENCH) {
+    loadEnchants().then(renderEnchantSection).catch(e => {
+      console.error(e);
+      $("#enchList").innerHTML = `<div class="cart-empty">附魔数据加载失败，请稍后重试</div>`;
+    });
+  } else if (!isGold) {
+    renderEnchantSection();
+  }
+}
+$("#navGold").onclick = () => switchSection("gold");
+$("#navEnchant").onclick = () => switchSection("enchant");
+
 function syncThemeBtn() {
   const dark = document.documentElement.getAttribute("data-theme") !== "light";
   $("#themeBtn").textContent = dark ? "浅色模式" : "深色模式";
@@ -397,16 +624,21 @@ $("#themeBtn").onclick = () => {
   renderChart();
 };
 
-// ---- 初始化 ----
-$("#refreshBtn").onclick = () => loadData().then(renderAll).catch(console.error);
+/* ---------------- 初始化 ---------------- */
+
+$("#serverSel").onchange = (e) => { state.server = e.target.value; renderGold(); };
+$("#factionSel").onchange = (e) => { state.faction = e.target.value; renderGold(); };
+$("#enchSearch").oninput = (e) => { enchState.q = e.target.value; renderEnchList(); };
+$("#copyBtn").onclick = copyList;
+$("#refreshBtn").onclick = () => loadData().then(renderGold).catch(console.error);
 syncThemeBtn();
-loadData().then(renderAll).catch(e => {
+loadData().then(renderGold).catch(e => {
   console.error(e);
   $("#empty").hidden = false;
 });
 setInterval(() => {
   if (document.visibilityState === "visible") {
-    loadData().then(renderAll).catch(() => {});
+    loadData().then(renderGold).catch(() => {});
   }
 }, 5 * 60 * 1000);
 </script>
