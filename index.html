@@ -23,6 +23,7 @@
   --s2: #f47230;  /* PVP */
   --s3: #00b894;  /* 角色扮演 */
   --s4: #f2a600;  /* 角色扮演pvp */
+  --s5: #ee7fac;  /* PVP部落 */
   --card-shadow: 0 1px 3px rgba(11, 11, 11, 0.06);
   --bg-glow1: rgba(37, 125, 224, 0.07);
   --bg-glow2: rgba(244, 114, 48, 0.05);
@@ -43,6 +44,7 @@
   --s2: #e76624;
   --s3: #00a888;
   --s4: #d28e05;
+  --s5: #e24d8b;
   --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
   --bg-glow1: rgba(51, 140, 237, 0.10);
   --bg-glow2: rgba(231, 102, 36, 0.07);
@@ -186,7 +188,7 @@ const state = { activeSite: null, servers: new Set(), days: 30 };
 let chart = null;
 let DATA = null;
 
-const SERVER_SLOT = { "普通": 1, "PVP": 2, "角色扮演": 3, "角色扮演pvp": 4 };
+const SERVER_SLOT = { "普通": 1, "PVP": 2, "角色扮演": 3, "角色扮演pvp": 4, "PVP部落": 5 };
 const $ = (s) => document.querySelector(s);
 
 function cssVar(name) {
@@ -195,6 +197,7 @@ function cssVar(name) {
 function palette() {
   return {
     s1: cssVar("--s1"), s2: cssVar("--s2"), s3: cssVar("--s3"), s4: cssVar("--s4"),
+    s5: cssVar("--s5"),
     text: cssVar("--text-primary"), text2: cssVar("--text-secondary"),
     grid: cssVar("--grid"), axis: cssVar("--axis"), surface: cssVar("--surface-1"),
   };
@@ -202,7 +205,7 @@ function palette() {
 function seriesColor(server) {
   const c = palette();
   const slot = SERVER_SLOT[server] || 1;
-  return [null, c.s1, c.s2, c.s3, c.s4][slot];
+  return [null, c.s1, c.s2, c.s3, c.s4, c.s5][slot];
 }
 
 async function loadData() {
