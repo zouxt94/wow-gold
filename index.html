@@ -187,12 +187,21 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
   display: inline-block; font-size: 12px; color: var(--text-secondary);
   border: 1px solid var(--border); border-radius: 4px; padding: 1px 8px; margin-left: 8px;
 }
+.rx .rx-effect { font-size: 15px; margin-top: 3px; }
 .rx .rx-skill { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
-.rx .rx-mats { font-size: 14px; margin-top: 4px; color: var(--text-primary); }
+.rx .rx-mats { font-size: 14px; margin-top: 4px; color: var(--text-secondary); }
 .ench-cart { padding: 14px 18px; position: sticky; top: 14px; }
 .ench-cart h3 { margin: 12px 0 6px; font-size: 16px; }
-.ench-cart ul { margin: 0; padding-left: 20px; font-size: 15px; }
-.ench-cart li { margin: 3px 0; }
+.ench-cart ul { margin: 0; padding-left: 0; font-size: 15px; list-style: none; }
+.ench-cart li { margin: 4px 0; display: flex; align-items: center; gap: 8px; }
+.ench-cart .sel-name { flex: 1; }
+.rm-btn {
+  border: 1px solid var(--border); background: var(--chip-bg); color: var(--text-secondary);
+  border-radius: 6px; width: 26px; height: 26px; cursor: pointer; font-size: 14px;
+  line-height: 1; padding: 0;
+}
+.rm-btn:hover { color: #dc3c3d; border-color: #dc3c3d; }
+.mats-list { padding-left: 20px !important; list-style: disc !important; }
 .cart-empty { color: var(--text-secondary); font-size: 14px; }
 .copybtn {
   width: 100%; margin-top: 14px; padding: 10px; font-size: 16px; cursor: pointer;
@@ -528,6 +537,7 @@ function renderEnchList() {
     const sel = enchState.selected.has(r.id) ? " sel" : "";
     return `<div class="rx${sel}" data-id="${r.id}">
       <div><span class="rx-name">${r.name}</span><span class="rx-slot">${r.slot}</span></div>
+      ${r.effect ? `<div class="rx-effect">${r.effect}</div>` : ""}
       ${sk ? `<div class="rx-skill">${sk}</div>` : ""}
       <div class="rx-mats">${mats}</div>
     </div>`;
@@ -550,7 +560,15 @@ function renderCart() {
     selBox.innerHTML = `<span class="cart-empty">点左侧附魔卡片选择，可多选</span>`;
   } else {
     selBox.innerHTML = `<ul>` + sel.map(r =>
-      `<li>${r.name}（${r.slot}）</li>`).join("") + `</ul>`;
+      `<li><span class="sel-name">${r.name}（${r.slot}）</span>` +
+      `<button class="rm-btn" data-id="${r.id}" title="移除">✕</button></li>`).join("") + `</ul>`;
+    selBox.querySelectorAll(".rm-btn").forEach(b => {
+      b.onclick = () => {
+        enchState.selected.delete(parseInt(b.dataset.id, 10));
+        renderEnchList();
+        renderCart();
+      };
+    });
   }
   const totals = new Map();
   sel.forEach(r => r.materials.forEach(m =>
@@ -559,7 +577,7 @@ function renderCart() {
   if (!totals.size) {
     matsBox.innerHTML = `<span class="cart-empty">—</span>`;
   } else {
-    matsBox.innerHTML = `<ul>` + [...totals.entries()].map(([n, q]) =>
+    matsBox.innerHTML = `<ul class="mats-list">` + [...totals.entries()].map(([n, q]) =>
       `<li>${n} × ${q}</li>`).join("") + `</ul>`;
   }
   $("#copyBtn").disabled = !sel.length;
