@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>金价监控 · 魔兽世界:无限</title>
+<script src="echarts.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface-1: #ffffff;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11, 11, 11, 0.10);
+  --chip-bg: #ffffff;
+  --chip-active-bg: #191919;
+  --chip-active-fg: #ffffff;
+  --s1: #257de0;  /* 普通 */
+  --s2: #f47230;  /* PVP */
+  --s3: #00b894;  /* 角色扮演 */
+  --s4: #f2a600;  /* 角色扮演pvp */
+  --card-shadow: 0 1px 3px rgba(11, 11, 11, 0.06);
+  --bg-glow1: rgba(37, 125, 224, 0.07);
+  --bg-glow2: rgba(244, 114, 48, 0.05);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b;
+  --surface-1: #16181d;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --grid: #2b2e35;
+  --axis: #474747;
+  --border: rgba(255, 255, 255, 0.09);
+  --chip-bg: #1d2026;
+  --chip-active-bg: #efefef;
+  --chip-active-fg: #0b0b0b;
+  --s1: #338ced;
+  --s2: #e76624;
+  --s3: #00a888;
+  --s4: #d28e05;
+  --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  --bg-glow1: rgba(51, 140, 237, 0.10);
+  --bg-glow2: rgba(231, 102, 36, 0.07);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 560px at 12% -8%, var(--bg-glow1), transparent 60%),
+    radial-gradient(950px 500px at 88% -8%, var(--bg-glow2), transparent 60%),
+    var(--page);
+  background-attachment: fixed;
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.wrap { max-width: 1920px; margin: 0 auto; padding: 20px 28px 36px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+header h1 { font-size: 24px; margin: 0; font-weight: 600; }
+header .sub { color: var(--text-secondary); font-size: 15px; }
+header .spacer { flex: 1; }
+.icon-btn {
+  background: var(--chip-bg); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text-secondary); padding: 6px 14px; font-size: 15px; cursor: pointer;
+}
+.icon-btn:hover { color: var(--text-primary); border-color: var(--axis); }
+.card {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--card-shadow);
+}
+.filters {
+  display: flex; flex-wrap: wrap; gap: 18px; align-items: center;
+  margin: 14px 0; padding: 12px 16px;
+}
+.fgroup { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fgroup .glabel { color: var(--text-secondary); font-size: 15px; margin-right: 2px; }
+.chip {
+  border: 1px solid var(--border); background: var(--chip-bg); color: var(--text-primary);
+  border-radius: 999px; padding: 6px 18px; font-size: 15px; cursor: pointer;
+  font-family: inherit;
+}
+.chip.on {
+  background: var(--chip-active-bg); color: var(--chip-active-fg);
+  border-color: transparent; font-weight: 600;
+}
+.chip:hover { border-color: var(--axis); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 14px 0; }
+.tile { padding: 14px 18px; }
+.tile .k { color: var(--text-secondary); font-size: 14px; }
+.tile .v {
+  font-size: 32px; font-weight: 600; margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.tile .u { color: var(--text-secondary); font-size: 14px; margin-left: 2px; }
+.chart-card { padding: 14px 18px 10px; margin-top: 4px; }
+.chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 8px; }
+.tabs { display: flex; gap: 8px; }
+.tab {
+  border: 1px solid var(--border); background: var(--chip-bg); color: var(--text-secondary);
+  border-radius: 8px; padding: 7px 22px; font-size: 16px; cursor: pointer;
+  font-family: inherit; font-weight: 500;
+}
+.tab.on {
+  background: var(--chip-active-bg); color: var(--chip-active-fg);
+  border-color: transparent; font-weight: 600;
+}
+.tab:hover { border-color: var(--axis); }
+.chart-note { color: var(--text-secondary); font-size: 14px; }
+#chart {
+  width: 100%;
+  height: clamp(480px, calc(100vh - 360px), 900px);
+}
+details {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--card-shadow);
+  padding: 12px 18px; margin-top: 14px;
+}
+details summary { cursor: pointer; font-size: 16px; font-weight: 600; }
+table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 15px; }
+th, td { text-align: right; padding: 6px 12px; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 500; }
+td.num, th.num { font-variant-numeric: tabular-nums; }
+footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
+.empty {
+  color: var(--text-secondary); text-align: center; padding: 48px 0; font-size: 16px;
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>金价监控</h1>
+    <span class="sub">魔兽世界:无限 · 游戏币 · 元/金（越低越便宜）</span>
+    <span class="sub" id="updated"></span>
+    <span class="spacer"></span>
+    <button class="icon-btn" id="themeBtn" title="切换明暗主题">浅色模式</button>
+    <button class="icon-btn" id="refreshBtn" title="立即刷新">刷新</button>
+  </header>
+
+  <div class="filters card">
+    <div class="fgroup"><span class="glabel">游戏服</span><span id="serverChips"></span></div>
+    <div class="fgroup"><span class="glabel">时间</span>
+      <button class="chip" data-days="7">7天</button>
+      <button class="chip on" data-days="30">30天</button>
+    </div>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="chart-card card">
+    <div class="chart-head">
+      <div class="tabs" id="siteTabs"></div>
+      <span class="chart-note">曲线 = 该服每小时最低单价（元/金）</span>
+    </div>
+    <div id="chart"></div>
+  </div>
+
+  <div class="empty" id="empty" hidden>暂无数据，稍后再来看看～</div>
+
+  <details id="tableWrap">
+    <summary>数据表格（最近小时明细）</summary>
+    <div style="overflow-x:auto">
+      <table id="tbl">
+        <thead><tr><th>时间</th><th>站点</th><th>游戏服</th>
+        <th class="num">最低(元/金)</th><th class="num">中位(元/金)</th>
+        <th class="num">挂单总数</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </details>
+
+  <footer>数据来源：DD373 / 7881 公开挂单页 · 每小时自动更新 · 数据仅供个人参考，交易有风险</footer>
+</div>
+
+<script>
+const SITE_NAMES = { "dd373": "DD373", "7881": "7881" };
+const state = { activeSite: null, servers: new Set(), days: 30 };
+let chart = null;
+let DATA = null;
+
+const SERVER_SLOT = { "普通": 1, "PVP": 2, "角色扮演": 3, "角色扮演pvp": 4 };
+const $ = (s) => document.querySelector(s);
+
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+function palette() {
+  return {
+    s1: cssVar("--s1"), s2: cssVar("--s2"), s3: cssVar("--s3"), s4: cssVar("--s4"),
+    text: cssVar("--text-primary"), text2: cssVar("--text-secondary"),
+    grid: cssVar("--grid"), axis: cssVar("--axis"), surface: cssVar("--surface-1"),
+  };
+}
+function seriesColor(server) {
+  const c = palette();
+  const slot = SERVER_SLOT[server] || 1;
+  return [null, c.s1, c.s2, c.s3, c.s4][slot];
+}
+
+async function loadData() {
+  const r = await fetch("data.json?t=" + Date.now());
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  DATA = await r.json();
+}
+
+function initFromData() {
+  const sites = Object.keys(DATA.sites || {});
+  if (!state.activeSite || !sites.includes(state.activeSite)) state.activeSite = sites[0];
+  const allServers = new Set();
+  sites.forEach(s => (DATA.sites[s] || []).forEach(v => allServers.add(v)));
+  if (!state.servers.size) allServers.forEach(v => state.servers.add(v));
+  // 移除数据里已不存在的服
+  [...state.servers].forEach(v => { if (!allServers.has(v)) state.servers.delete(v); });
+  renderTabs();
+  renderChips();
+}
+
+function renderTabs() {
+  const tabs = $("#siteTabs");
+  tabs.innerHTML = "";
+  Object.keys(DATA.sites || {}).forEach(s => {
+    const b = document.createElement("button");
+    b.className = "tab" + (state.activeSite === s ? " on" : "");
+    b.textContent = SITE_NAMES[s] || s;
+    b.onclick = () => {
+      if (state.activeSite === s) return;
+      state.activeSite = s;
+      renderTabs();
+      renderAll();
+    };
+    tabs.appendChild(b);
+  });
+}
+
+function renderChips() {
+  const sv = $("#serverChips");
+  sv.innerHTML = "";
+  const allServers = new Set();
+  Object.keys(DATA.sites || {}).forEach(s =>
+    (DATA.sites[s] || []).forEach(v => allServers.add(v)));
+  allServers.forEach(s => {
+    const b = document.createElement("button");
+    b.className = "chip" + (state.servers.has(s) ? " on" : "");
+    b.textContent = s;
+    b.onclick = () => {
+      state.servers.has(s) ? state.servers.delete(s) : state.servers.add(s);
+      b.classList.toggle("on");
+      renderAll();
+    };
+    sv.appendChild(b);
+  });
+}
+
+function fmt(v) { return v == null ? "—" : v.toFixed(4); }
+
+function activeSeries() {
+  return (DATA.series || []).filter(s =>
+    s.site === state.activeSite && state.servers.has(s.server));
+}
+
+function renderTiles() {
+  const ss = activeSeries();
+  const allVals = [];
+  const lastMins = [];
+  const lastMeds = [];
+  ss.forEach(s => {
+    s.points.forEach(p => allVals.push(p[1]));
+    if (s.points.length) {
+      const lp = s.points[s.points.length - 1];
+      lastMins.push(lp[1]);
+      if (lp[2] != null) lastMeds.push(lp[2]);
+    }
+  });
+  const items = [
+    { k: "当前最低单价", v: fmt(lastMins.length ? Math.min(...lastMins) : null) },
+    { k: "当前中位单价", v: fmt(lastMeds.length ? lastMeds.reduce((a, b) => a + b, 0) / lastMeds.length : null) },
+    { k: `${state.days}天最低`, v: fmt(allVals.length ? Math.min(...allVals) : null) },
+    { k: `${state.days}天最高`, v: fmt(allVals.length ? Math.max(...allVals) : null) },
+  ];
+  $("#tiles").innerHTML = items.map(t =>
+    `<div class="tile card"><div class="k">${t.k}</div>` +
+    `<div class="v">${t.v}<span class="u">元/金</span></div></div>`).join("");
+}
+
+function buildOption() {
+  const p = palette();
+  const series = activeSeries();
+  const names = series.map(s => s.server);
+  return {
+    animation: false,
+    backgroundColor: p.surface,
+    textStyle: { color: p.text, fontFamily: "system-ui, 'Segoe UI', 'Microsoft YaHei', sans-serif" },
+    grid: { left: 8, right: 96, top: 36, bottom: 6, containLabel: true },
+    legend: names.length >= 2 ? {
+      show: true, top: 2, right: 8,
+      itemWidth: 14, itemHeight: 2,
+      textStyle: { color: p.text2, fontSize: 14 },
+    } : { show: false },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "line", lineStyle: { color: p.axis } },
+      backgroundColor: p.surface,
+      borderColor: p.axis,
+      textStyle: { color: p.text, fontSize: 14 },
+      formatter: function (params) {
+        const lines = params.map(x =>
+          `${x.marker}${x.seriesName}：<b>${Number(x.value[1]).toFixed(4)}</b> 元/金`);
+        return [params[0].value[0], ...lines].join("<br>");
+      },
+    },
+    xAxis: {
+      type: "time",
+      axisLine: { lineStyle: { color: p.axis } },
+      axisLabel: { color: p.text2, fontSize: 13 },
+      axisTick: { show: false },
+      splitLine: { show: false },
+    },
+    yAxis: {
+      type: "value",
+      scale: true,
+      axisLabel: { color: p.text2, fontSize: 13, formatter: v => v.toFixed(3) },
+      splitLine: { lineStyle: { color: p.grid } },
+      name: "元/金", nameTextStyle: { color: p.text2, fontSize: 13 },
+    },
+    series: series.map(s => {
+      const color = seriesColor(s.server);
+      const points = s.points.map(pt => [pt[0], pt[1]]);
+      return {
+        name: s.server,
+        type: "line",
+        data: points,
+        lineStyle: { width: 2, color },
+        itemStyle: { color },
+        symbol: "none",
+        emphasis: { focus: "series" },
+        endLabel: {
+          show: true,
+          formatter: s.server,
+          color: p.text2,
+          fontSize: 14,
+          labelLayout: { hideOverlap: true },
+        },
+      };
+    }),
+  };
+}
+
+function renderChart() {
+  if (!chart) {
+    chart = echarts.init($("#chart"));
+    window.addEventListener("resize", () => chart && chart.resize());
+  }
+  chart.setOption(buildOption(), true);
+  chart.resize();
+}
+
+function renderTable() {
+  const rows = (DATA.table || []).filter(r => r.site === state.activeSite);
+  $("#tbl tbody").innerHTML = rows.map(r =>
+    `<tr><td>${r.hour}</td><td>${SITE_NAMES[r.site] || r.site}</td><td>${r.server_type}</td>` +
+    `<td class="num">${r.mn != null ? r.mn.toFixed(4) : "—"}</td>` +
+    `<td class="num">${r.med != null ? r.med.toFixed(4) : "—"}</td>` +
+    `<td class="num">${r.total != null ? r.total : "—"}</td></tr>`).join("");
+}
+
+function renderAll() {
+  renderTiles();
+  renderChart();
+  renderTable();
+  $("#updated").textContent = DATA.updated_at ? "数据更新于 " + DATA.updated_at : "";
+  const hasData = (DATA.series || []).some(s => s.points.length);
+  $("#empty").hidden = hasData;
+}
+
+// ---- 主题 ----
+function syncThemeBtn() {
+  const dark = document.documentElement.getAttribute("data-theme") !== "light";
+  $("#themeBtn").textContent = dark ? "浅色模式" : "深色模式";
+}
+$("#themeBtn").onclick = () => {
+  const cur = document.documentElement.getAttribute("data-theme");
+  document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
+  syncThemeBtn();
+  renderChart();  // 用新主题变量重绘
+};
+
+// ---- 时间范围 ----
+document.querySelectorAll(".chip[data-days]").forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll(".chip[data-days]").forEach(x => x.classList.remove("on"));
+    b.classList.add("on");
+    state.days = parseInt(b.dataset.days, 10);
+    renderAll();
+  };
+});
+
+// ---- 初始化 ----
+$("#refreshBtn").onclick = () => loadData().then(renderAll).catch(console.error);
+syncThemeBtn();
+loadData().then(() => { initFromData(); renderAll(); }).catch(e => {
+  console.error(e);
+  $("#empty").hidden = false;
+});
+setInterval(() => {
+  if (document.visibilityState === "visible") {
+    loadData().then(renderAll).catch(() => {});
+  }
+}, 5 * 60 * 1000);
+</script>
+</body>
+</html>
