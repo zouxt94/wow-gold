@@ -229,7 +229,7 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
 
   <div class="nav">
     <button class="navtab on" id="navGold">金价</button>
-    <button class="navtab" id="navEnchant">附魔</button>
+    <button class="navtab" id="navEnchant">专业</button>
   </div>
 
   <!-- ============ 金价 ============ -->
@@ -281,12 +281,20 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
   <!-- ============ 附魔 ============ -->
   <div id="sectionEnchant" hidden>
     <div class="filters card ench-search">
-      <span class="glabel">搜索</span>
-      <input type="text" id="enchSearch" placeholder="输入附魔名或部位，如：护腕 / 耐力 / 武器…">
-      <span class="glabel">部位</span>
-      <div class="slotchips" id="slotChips"></div>
+      <div class="fgroup">
+        <span class="glabel">专业</span>
+        <select class="dd" id="profSel"></select>
+      </div>
+      <div class="fgroup">
+        <span class="glabel">搜索</span>
+        <input type="text" id="enchSearch" placeholder="输入配方名或部位，如：护腕 / 耐力 / 武器…">
+      </div>
+      <div class="fgroup">
+        <span class="glabel">部位</span>
+        <div class="slotchips" id="slotChips"></div>
+      </div>
       <button class="slotchip" id="mineOnlyBtn">只看我有</button>
-      <button class="icon-btn" id="editMarksBtn" title="管理员：输入密码后点卡片勾选你拥有的附魔">编辑标注</button>
+      <button class="icon-btn" id="editMarksBtn" title="管理员：输入密码后点卡片勾选你拥有的图纸">编辑标注</button>
       <span class="copied-hint" id="editHint"></span>
     </div>
 
@@ -311,10 +319,23 @@ const SITE_NAMES = { "dd373": "DD373", "7881": "7881" };
 const state = { activeSite: "7881", server: "PVP", faction: "部落" };
 let chart = null;
 let DATA = null;
-let ENCH = null;
+let ENCH = null;          // professions.json 数据
+let curProfKey = "enchanting";  // 当前选中的专业
 let enchState = { q: "", slot: "全部", selected: new Set(), mineOnly: false,
                   marks: new Set(), editMode: false };
 let ghToken = null;  // 解密后的 GitHub 令牌（仅内存，页面刷新即消失）
+
+// 当前专业的配方列表
+function curRecipes() {
+  if (!ENCH || !ENCH.professions) return [];
+  const p = ENCH.professions.find(x => x.key === curProfKey);
+  return p ? p.recipes : [];
+}
+function curProfName() {
+  if (!ENCH || !ENCH.professions) return "";
+  const p = ENCH.professions.find(x => x.key === curProfKey);
+  return p ? p.name : "";
+}
 
 const $ = (s) => document.querySelector(s);
 
@@ -537,7 +558,7 @@ async function unlockEdit() {
 // 把当前标注集合推送到 GitHub（my_enchants.txt）
 async function pushMarks() {
   const names = [...enchState.marks].sort();
-  const header = "# 我的附魔标注：一行一个附魔名（# 开头的行为注释）\n";
+  const header = "# 我的图纸标注：一行一个配方名（# 开头的行为注释）\n";
   const content = header + names.join("\n") + (names.length ? "\n" : "");
   const b64c = b64(new TextEncoder().encode(content));
   const headers = { Authorization: "Bearer " + ghToken, Accept: "application/vnd.github+json" };
@@ -560,7 +581,7 @@ async function pushMarks() {
 async function loadEnchants() {
   if (ENCH) return;
   const [r1, r2] = await Promise.all([
-    fetch("enchants.json?t=" + Date.now()),
+    fetch("professions.json?t=" + Date.now()),
     fetch("my_enchants.txt?t=" + Date.now()),
   ]);
   if (!r1.ok) throw new Error("HTTP " + r1.status);
@@ -588,8 +609,20 @@ async function refreshMarks() {
 
 function enchSlots() {
   const c = new Map();
-  (ENCH.recipes || []).forEach(r => c.set(r.slot, (c.get(r.slot) || 0) + 1));
+  curRecipes().forEach(r => c.set(r.slot, (c.get(r.slot) || 0) + 1));
   return [...c.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]);
+}
+
+function renderProfSel() {
+  const sel = $("#profSel");
+  sel.innerHTML = "";
+  (ENCH.professions || []).forEach(p => {
+    const o = document.createElement("option");
+    o.value = p.key;
+    o.textContent = `${p.name}（${p.count}）`;
+    if (p.key === curProfKey) o.selected = true;
+    sel.appendChild(o);
+  });
 }
 
 function renderSlotChips() {
@@ -611,7 +644,7 @@ function renderSlotChips() {
 
 function enchFiltered() {
   const q = enchState.q.trim().toLowerCase();
-  return (ENCH.recipes || []).filter(r => {
+  return curRecipes().filter(r => {
     if (enchState.slot !== "全部" && r.slot !== enchState.slot) return false;
     if (enchState.mineOnly && !enchState.marks.has(r.name)) return false;
     if (!q) return true;
@@ -623,7 +656,7 @@ function renderEnchList() {
   const list = enchFiltered();
   const wrap = $("#enchList");
   if (!list.length) {
-    wrap.innerHTML = `<div class="cart-empty">没有匹配的附魔</div>`;
+    wrap.innerHTML = `<div class="cart-empty">没有匹配的配方</div>`;
     return;
   }
   wrap.innerHTML = list.map(r => {
@@ -642,7 +675,7 @@ function renderEnchList() {
     el.onclick = () => {
       const id = parseInt(el.dataset.id, 10);
       if (enchState.editMode) {
-        const r = (ENCH.recipes || []).find(x => x.id === id);
+        const r = curRecipes().find(x => x.id === id);
         if (!r) return;
         enchState.marks.has(r.name) ? enchState.marks.delete(r.name) : enchState.marks.add(r.name);
         renderEnchList();
@@ -665,10 +698,10 @@ function renderEnchList() {
 
 function renderCart() {
   const sel = [...enchState.selected].map(id =>
-    (ENCH.recipes || []).find(r => r.id === id)).filter(Boolean);
+    curRecipes().find(r => r.id === id)).filter(Boolean);
   const selBox = $("#cartSelected");
   if (!sel.length) {
-    selBox.innerHTML = `<span class="cart-empty">点左侧附魔卡片选择，可多选</span>`;
+    selBox.innerHTML = `<span class="cart-empty">点左侧配方卡片选择，可多选</span>`;
   } else {
     selBox.innerHTML = `<ul>` + sel.map(r =>
       `<li><span class="sel-name">${r.name}（${r.slot}）</span>` +
@@ -696,12 +729,12 @@ function renderCart() {
 
 function copyList() {
   const sel = [...enchState.selected].map(id =>
-    (ENCH.recipes || []).find(r => r.id === id)).filter(Boolean);
+    curRecipes().find(r => r.id === id)).filter(Boolean);
   if (!sel.length) return;
   const totals = new Map();
   sel.forEach(r => r.materials.forEach(m =>
     totals.set(m.name, (totals.get(m.name) || 0) + m.qty)));
-  const lines = ["【附魔材料清单】"];
+  const lines = [`【${curProfName()}材料清单】`];
   sel.forEach(r => {
     lines.push(`${r.name}：${r.materials.map(m => `${m.name}×${m.qty}`).join("、")}`);
   });
@@ -717,6 +750,7 @@ function copyList() {
 }
 
 function renderEnchantSection() {
+  renderProfSel();
   renderSlotChips();
   renderEnchList();
   renderCart();
@@ -733,7 +767,7 @@ function switchSection(section) {
   if (!isGold && !ENCH) {
     loadEnchants().then(renderEnchantSection).catch(e => {
       console.error(e);
-      $("#enchList").innerHTML = `<div class="cart-empty">附魔数据加载失败，请稍后重试</div>`;
+      $("#enchList").innerHTML = `<div class="cart-empty">专业数据加载失败，请稍后重试</div>`;
     });
   } else if (!isGold) {
     renderEnchantSection();
@@ -758,6 +792,13 @@ $("#themeBtn").onclick = () => {
 $("#serverSel").onchange = (e) => { state.server = e.target.value; renderGold(); };
 $("#factionSel").onchange = (e) => { state.faction = e.target.value; renderGold(); };
 $("#enchSearch").oninput = (e) => { enchState.q = e.target.value; renderEnchList(); };
+$("#profSel").onchange = (e) => {
+  curProfKey = e.target.value;
+  enchState.slot = "全部";
+  enchState.q = "";
+  $("#enchSearch").value = "";
+  renderEnchantSection();
+};
 $("#mineOnlyBtn").onclick = () => {
   enchState.mineOnly = !enchState.mineOnly;
   $("#mineOnlyBtn").classList.toggle("on", enchState.mineOnly);
@@ -781,7 +822,7 @@ $("#editMarksBtn").onclick = async () => {
   enchState.editMode = true;
   $("#editMarksBtn").textContent = "完成编辑";
   $("#editMarksBtn").style.color = "#0aac23";
-  $("#editHint").textContent = "编辑模式已开启：点卡片勾选/取消你拥有的附魔，自动保存";
+  $("#editHint").textContent = "编辑模式已开启：点卡片勾选/取消你拥有的图纸，自动保存";
   renderEnchList();
 };
 $("#copyBtn").onclick = copyList;
