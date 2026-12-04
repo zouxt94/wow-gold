@@ -199,6 +199,20 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
 .rx .rx-cost { font-size: 13px; margin-top: 3px; color: var(--delta-up, #0aac23); font-weight: 600; }
 .mat-price { color: var(--text-secondary); font-size: 13px; margin-left: 6px; }
 .cart-total { font-weight: 600; margin-top: 6px !important; border-top: 1px solid var(--grid); padding-top: 6px !important; }
+/* ---- 排行 ---- */
+.rank-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 900px) { .rank-grid { grid-template-columns: 1fr; } }
+.rank-card { padding: 14px 18px; }
+.rank-card h3 { margin: 0 0 10px; font-size: 17px; }
+.rank-row { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--grid); }
+.rank-row:last-child { border-bottom: none; }
+.rank-no { color: var(--text-secondary); width: 24px; font-variant-numeric: tabular-nums; }
+.rank-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-cur { font-variant-numeric: tabular-nums; }
+.rank-prev { color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.rank-pct { width: 84px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rank-pct.up { color: #ec4647; }
+.rank-pct.down { color: #0aac23; }
 .ench-cart { padding: 14px 18px; position: sticky; top: 14px; }
 .ench-cart h3 { margin: 12px 0 6px; font-size: 16px; }
 .ench-cart ul { margin: 0; padding-left: 0; font-size: 15px; list-style: none; }
@@ -232,6 +246,7 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
 
   <div class="nav">
     <button class="navtab on" id="navGold">金价</button>
+    <button class="navtab" id="navRank">排行</button>
     <button class="navtab" id="navEnchant">专业</button>
   </div>
 
@@ -281,7 +296,33 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
     </details>
   </div>
 
-  <!-- ============ 附魔 ============ -->
+  <!-- ============ 排行 ============ -->
+  <div id="sectionRank" hidden>
+    <div class="filters card">
+      <div class="fgroup">
+        <span class="glabel">行情市场</span>
+        <select class="dd" id="rankMarketSel">
+          <option value="forever.pvp.horde.cn" selected>PVP 部落</option>
+          <option value="forever.pvp.alliance.cn">PVP 联盟</option>
+          <option value="forever.normal.horde.cn">普通 部落</option>
+          <option value="forever.normal.alliance.cn">普通 联盟</option>
+        </select>
+        <span class="chart-note" id="rankNote"></span>
+      </div>
+    </div>
+    <div class="rank-grid">
+      <div class="card rank-card">
+        <h3>📈 涨幅榜 Top10</h3>
+        <div id="rankUp" class="rank-list"></div>
+      </div>
+      <div class="card rank-card">
+        <h3>📉 跌幅榜 Top10</h3>
+        <div id="rankDown" class="rank-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 专业 ============ -->
   <div id="sectionEnchant" hidden>
     <div class="filters card ench-search">
       <div class="fgroup">
@@ -554,11 +595,28 @@ function parseAhl(text) {
 
 async function loadPrices() {
   const key = enchState.market;
+  // 1) 优先读我们定时同步的材料价（小文件、稳定）
+  try {
+    const r = await fetch("prices.json?t=" + Date.now(), { cache: "no-store" });
+    if (r.ok) {
+      const d = await r.json();
+      const mk = d.markets && d.markets[key];
+      if (mk && mk.at && Date.now() / 1000 - mk.at < 12 * 3600) {
+        PRICES = {
+          at: mk.at * 1000,
+          prices: new Map(Object.entries(mk.items).map(([id, v]) =>
+            [Number(id), { price: v[0], now: v[1], qty: v[2], sold: v[3] }])),
+        };
+        return;
+      }
+    }
+  } catch (e) { /* 回退到直连 */ }
+  // 2) 回退：直连 ahledger（带 1 小时本地缓存）
   try {
     const cached = localStorage.getItem("wh-ah:" + key);
     if (cached) {
       const c = JSON.parse(cached);
-      if (c.body && Date.now() - c.t < 3600 * 1000) {  // 1小时内直接用缓存
+      if (c.body && Date.now() - c.t < 3600 * 1000) {
         PRICES = parseAhl(c.body);
         return;
       }
@@ -610,6 +668,58 @@ function marketNoteText() {
   const hh = String(t.getHours()).padStart(2, "0");
   const mm = String(t.getMinutes()).padStart(2, "0");
   return `7天中位价 · 更新于 ${hh}:${mm}`;
+}
+
+/* ---------------- 排行 ---------------- */
+
+let RANK = null;
+let rankMarket = "forever.pvp.horde.cn";
+
+async function loadRankings() {
+  const r = await fetch("rankings.json?t=" + Date.now());
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  RANK = await r.json();
+}
+
+function renderRankList(sel, rows, isUp) {
+  const el = $(sel);
+  if (!rows || !rows.length) {
+    el.innerHTML = `<div class="cart-empty">暂无数据</div>`;
+    return;
+  }
+  el.innerHTML = rows.map((r, i) => {
+    const arrow = isUp ? "▲" : "▼";
+    const cls = isUp ? "up" : "down";
+    return `<div class="rank-row">
+      <span class="rank-no">${i + 1}</span>
+      <span class="rank-name" title="${r.name}">${r.name}</span>
+      <span class="rank-cur">${fmtGold(r.cur)}</span>
+      <span class="rank-prev">← ${fmtGold(r.prev)}</span>
+      <span class="rank-pct ${cls}">${arrow} ${Math.abs(r.pct).toFixed(1)}%</span>
+    </div>`;
+  }).join("");
+}
+
+function renderRankings() {
+  const m = RANK && RANK.markets ? RANK.markets[rankMarket] : null;
+  const note = $("#rankNote");
+  if (!m) {
+    note.textContent = "暂无数据";
+    renderRankList("#rankUp", [], true);
+    renderRankList("#rankDown", [], false);
+    return;
+  }
+  if (m.prev_at) {
+    const t = new Date(m.prev_at * 1000);
+    const dd = `${t.getMonth() + 1}月${t.getDate()}日 ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+    note.textContent = `对比上一轮同步（${dd}）· 更新于 ${RANK.generated_at}`;
+    renderRankList("#rankUp", m.up, true);
+    renderRankList("#rankDown", m.down, false);
+  } else {
+    note.textContent = `现价 vs 7天中位价（首轮，明天起为上一轮对比）· 更新于 ${RANK.generated_at}`;
+    renderRankList("#rankUp", m.up7, true);
+    renderRankList("#rankDown", m.down7, false);
+  }
 }
 
 /* ---------------- 附魔/专业 ---------------- */
@@ -887,20 +997,31 @@ function renderEnchantSection() {
 
 function switchSection(section) {
   const isGold = section === "gold";
+  const isRank = section === "rank";
+  const isEnchant = section === "enchant";
   $("#navGold").classList.toggle("on", isGold);
-  $("#navEnchant").classList.toggle("on", !isGold);
+  $("#navRank").classList.toggle("on", isRank);
+  $("#navEnchant").classList.toggle("on", isEnchant);
   $("#sectionGold").hidden = !isGold;
-  $("#sectionEnchant").hidden = isGold;
-  if (!isGold && !ENCH) {
+  $("#sectionRank").hidden = !isRank;
+  $("#sectionEnchant").hidden = !isEnchant;
+  if (isRank) {
+    loadRankings().then(renderRankings).catch(e => {
+      console.error(e);
+      $("#rankNote").textContent = "排行数据加载失败";
+    });
+  }
+  if (isEnchant && !ENCH) {
     loadEnchants().then(renderEnchantSection).catch(e => {
       console.error(e);
       $("#enchList").innerHTML = `<div class="cart-empty">专业数据加载失败，请稍后重试</div>`;
     });
-  } else if (!isGold) {
+  } else if (isEnchant) {
     renderEnchantSection();
   }
 }
 $("#navGold").onclick = () => switchSection("gold");
+$("#navRank").onclick = () => switchSection("rank");
 $("#navEnchant").onclick = () => switchSection("enchant");
 
 function syncThemeBtn() {
@@ -939,6 +1060,10 @@ $("#marketSel").onchange = (e) => {
   }).catch(() => {
     $("#marketNote").textContent = "行情加载失败";
   });
+};
+$("#rankMarketSel").onchange = (e) => {
+  rankMarket = e.target.value;
+  renderRankings();
 };
 $("#mineOnlyBtn").onclick = () => {
   enchState.mineOnly = !enchState.mineOnly;
