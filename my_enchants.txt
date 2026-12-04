@@ -1,4 +1,3 @@
 # 我的附魔标注：一行一个附魔名（# 开头的行为注释）
 # 编辑方式一：本地面板"附魔"页签 → 编辑标注（密码保护）
 # 编辑方式二：https://github.com/zouxt94/wow-gold/edit/main/my_enchants.txt
-秘法洞察宝珠
