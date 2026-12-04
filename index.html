@@ -187,6 +187,11 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
   display: inline-block; font-size: 12px; color: var(--text-secondary);
   border: 1px solid var(--border); border-radius: 4px; padding: 1px 8px; margin-left: 8px;
 }
+.rx .rx-own {
+  display: inline-block; font-size: 12px; color: #0aac23;
+  border: 1px solid #0aac23; border-radius: 4px; padding: 1px 8px; margin-left: 8px;
+  font-weight: 600;
+}
 .rx .rx-effect { font-size: 15px; margin-top: 3px; }
 .rx .rx-skill { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
 .rx .rx-mats { font-size: 14px; margin-top: 4px; color: var(--text-secondary); }
@@ -279,6 +284,7 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
       <input type="text" id="enchSearch" placeholder="输入附魔名或部位，如：护腕 / 耐力 / 武器…">
       <span class="glabel">部位</span>
       <div class="slotchips" id="slotChips"></div>
+      <button class="slotchip" id="mineOnlyBtn">只看我有</button>
     </div>
 
     <div class="ench-layout">
@@ -303,7 +309,7 @@ const state = { activeSite: "7881", server: "PVP", faction: "部落" };
 let chart = null;
 let DATA = null;
 let ENCH = null;
-let enchState = { q: "", slot: "全部", selected: new Set() };
+let enchState = { q: "", slot: "全部", selected: new Set(), mineOnly: false, marks: new Set() };
 
 const $ = (s) => document.querySelector(s);
 
@@ -487,9 +493,18 @@ function renderTable() {
 
 async function loadEnchants() {
   if (ENCH) return;
-  const r = await fetch("enchants.json?t=" + Date.now());
-  if (!r.ok) throw new Error("HTTP " + r.status);
-  ENCH = await r.json();
+  const [r1, r2] = await Promise.all([
+    fetch("enchants.json?t=" + Date.now()),
+    fetch("my_enchants.txt?t=" + Date.now()),
+  ]);
+  if (!r1.ok) throw new Error("HTTP " + r1.status);
+  ENCH = await r1.json();
+  // 标注文件：一行一个附魔名，# 开头为注释
+  if (r2.ok) {
+    const txt = await r2.text();
+    enchState.marks = new Set(txt.split(/\r?\n/).map(s => s.trim())
+      .filter(s => s && !s.startsWith("#")));
+  }
 }
 
 function enchSlots() {
@@ -519,6 +534,7 @@ function enchFiltered() {
   const q = enchState.q.trim().toLowerCase();
   return (ENCH.recipes || []).filter(r => {
     if (enchState.slot !== "全部" && r.slot !== enchState.slot) return false;
+    if (enchState.mineOnly && !enchState.marks.has(r.name)) return false;
     if (!q) return true;
     return r.name.toLowerCase().includes(q) || r.slot.toLowerCase().includes(q);
   });
@@ -535,8 +551,9 @@ function renderEnchList() {
     const mats = r.materials.map(m => `${m.name}×${m.qty}`).join("、");
     const sk = r.skill ? `黄${r.skill.yellow} · 绿${r.skill.green} · 灰${r.skill.grey}` : "";
     const sel = enchState.selected.has(r.id) ? " sel" : "";
+    const own = enchState.marks.has(r.name) ? `<span class="rx-own">✓ 我有</span>` : "";
     return `<div class="rx${sel}" data-id="${r.id}">
-      <div><span class="rx-name">${r.name}</span><span class="rx-slot">${r.slot}</span></div>
+      <div><span class="rx-name">${r.name}</span><span class="rx-slot">${r.slot}</span>${own}</div>
       ${r.effect ? `<div class="rx-effect">${r.effect}</div>` : ""}
       ${sk ? `<div class="rx-skill">${sk}</div>` : ""}
       <div class="rx-mats">${mats}</div>
@@ -647,6 +664,11 @@ $("#themeBtn").onclick = () => {
 $("#serverSel").onchange = (e) => { state.server = e.target.value; renderGold(); };
 $("#factionSel").onchange = (e) => { state.faction = e.target.value; renderGold(); };
 $("#enchSearch").oninput = (e) => { enchState.q = e.target.value; renderEnchList(); };
+$("#mineOnlyBtn").onclick = () => {
+  enchState.mineOnly = !enchState.mineOnly;
+  $("#mineOnlyBtn").classList.toggle("on", enchState.mineOnly);
+  renderEnchList();
+};
 $("#copyBtn").onclick = copyList;
 $("#refreshBtn").onclick = () => loadData().then(renderGold).catch(console.error);
 syncThemeBtn();
