@@ -6,6 +6,7 @@
 <link rel="icon" href="data:,">
 <title>金价监控 · 魔兽世界:无限</title>
 <script src="echarts.min.js"></script>
+<script src="edit_secret.js"></script>
 <style>
 :root {
   color-scheme: light;
@@ -285,6 +286,8 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
       <span class="glabel">部位</span>
       <div class="slotchips" id="slotChips"></div>
       <button class="slotchip" id="mineOnlyBtn">只看我有</button>
+      <button class="icon-btn" id="editMarksBtn" title="管理员：输入密码后点卡片勾选你拥有的附魔">编辑标注</button>
+      <span class="copied-hint" id="editHint"></span>
     </div>
 
     <div class="ench-layout">
@@ -309,7 +312,9 @@ const state = { activeSite: "7881", server: "PVP", faction: "部落" };
 let chart = null;
 let DATA = null;
 let ENCH = null;
-let enchState = { q: "", slot: "全部", selected: new Set(), mineOnly: false, marks: new Set() };
+let enchState = { q: "", slot: "全部", selected: new Set(), mineOnly: false,
+                  marks: new Set(), editMode: false };
+let ghToken = null;  // 解密后的 GitHub 令牌（仅内存，页面刷新即消失）
 
 const $ = (s) => document.querySelector(s);
 
@@ -491,6 +496,67 @@ function renderTable() {
 
 /* ---------------- 附魔 ---------------- */
 
+const GH_API = "https://api.github.com/repos/zouxt94/wow-gold/contents/my_enchants.txt";
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function b64(bytes) {
+  let bin = "";
+  bytes.forEach(b => { bin += String.fromCharCode(b); });
+  return btoa(bin);
+}
+
+// 输入密码 → 本地解密出 GitHub 令牌（密码错误则解密失败）
+async function unlockEdit() {
+  if (ghToken) return true;
+  let pwd = sessionStorage.getItem("editPwd");
+  if (!pwd) pwd = window.prompt("请输入管理员密码：");
+  if (!pwd) return false;
+  try {
+    const s = window.EDIT_SECRET;
+    const enc = new TextEncoder();
+    const pwdKey = await crypto.subtle.importKey("raw", enc.encode(pwd), "PBKDF2", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits(
+      { name: "PBKDF2", salt: b64ToBytes(s.salt), iterations: 200000, hash: "SHA-256" },
+      pwdKey, 256);
+    const aesKey = await crypto.subtle.importKey("raw", bits, "AES-GCM", false, ["decrypt"]);
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: b64ToBytes(s.iv) }, aesKey, b64ToBytes(s.data));
+    ghToken = new TextDecoder().decode(pt);
+    sessionStorage.setItem("editPwd", pwd);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// 把当前标注集合推送到 GitHub（my_enchants.txt）
+async function pushMarks() {
+  const names = [...enchState.marks].sort();
+  const header = "# 我的附魔标注：一行一个附魔名（# 开头的行为注释）\n";
+  const content = header + names.join("\n") + (names.length ? "\n" : "");
+  const b64c = b64(new TextEncoder().encode(content));
+  const headers = { Authorization: "Bearer " + ghToken, Accept: "application/vnd.github+json" };
+  const metaResp = await fetch(GH_API, { headers });
+  if (!metaResp.ok) throw new Error("读取失败 HTTP " + metaResp.status);
+  const meta = await metaResp.json();
+  const put = await fetch(GH_API, {
+    method: "PUT",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      message: "update my enchants via web (" + names.length + " items)",
+      content: b64c,
+      sha: meta.sha,
+    }),
+  });
+  if (!put.ok) throw new Error("保存失败 HTTP " + put.status);
+  return names.length;
+}
+
 async function loadEnchants() {
   if (ENCH) return;
   const [r1, r2] = await Promise.all([
@@ -562,6 +628,21 @@ function renderEnchList() {
   wrap.querySelectorAll(".rx").forEach(el => {
     el.onclick = () => {
       const id = parseInt(el.dataset.id, 10);
+      if (enchState.editMode) {
+        const r = (ENCH.recipes || []).find(x => x.id === id);
+        if (!r) return;
+        enchState.marks.has(r.name) ? enchState.marks.delete(r.name) : enchState.marks.add(r.name);
+        renderEnchList();
+        pushMarks().then(n => {
+          $("#editHint").textContent = `已保存 ✓（共${n}个标注）`;
+          setTimeout(() => { $("#editHint").textContent = ""; }, 2500);
+        }).catch(e => {
+          $("#editHint").textContent = "保存失败：" + (e.message || e);
+          enchState.marks.has(r.name) ? enchState.marks.delete(r.name) : enchState.marks.add(r.name);
+          renderEnchList();
+        });
+        return;
+      }
       enchState.selected.has(id) ? enchState.selected.delete(id) : enchState.selected.add(id);
       renderEnchList();
       renderCart();
@@ -667,6 +748,27 @@ $("#enchSearch").oninput = (e) => { enchState.q = e.target.value; renderEnchList
 $("#mineOnlyBtn").onclick = () => {
   enchState.mineOnly = !enchState.mineOnly;
   $("#mineOnlyBtn").classList.toggle("on", enchState.mineOnly);
+  renderEnchList();
+};
+$("#editMarksBtn").onclick = async () => {
+  if (enchState.editMode) {
+    enchState.editMode = false;
+    $("#editMarksBtn").textContent = "编辑标注";
+    $("#editMarksBtn").style.color = "";
+    $("#editHint").textContent = "";
+    renderEnchList();
+    return;
+  }
+  const ok = await unlockEdit();
+  if (!ok) {
+    sessionStorage.removeItem("editPwd");
+    alert("密码不正确");
+    return;
+  }
+  enchState.editMode = true;
+  $("#editMarksBtn").textContent = "完成编辑";
+  $("#editMarksBtn").style.color = "#0aac23";
+  $("#editHint").textContent = "编辑模式已开启：点卡片勾选/取消你拥有的附魔，自动保存";
   renderEnchList();
 };
 $("#copyBtn").onclick = copyList;
