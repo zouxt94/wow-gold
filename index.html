@@ -196,6 +196,9 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
 .rx .rx-effect { font-size: 15px; margin-top: 3px; }
 .rx .rx-skill { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
 .rx .rx-mats { font-size: 14px; margin-top: 4px; color: var(--text-secondary); }
+.rx .rx-cost { font-size: 13px; margin-top: 3px; color: var(--delta-up, #0aac23); font-weight: 600; }
+.mat-price { color: var(--text-secondary); font-size: 13px; margin-left: 6px; }
+.cart-total { font-weight: 600; margin-top: 6px !important; border-top: 1px solid var(--grid); padding-top: 6px !important; }
 .ench-cart { padding: 14px 18px; position: sticky; top: 14px; }
 .ench-cart h3 { margin: 12px 0 6px; font-size: 16px; }
 .ench-cart ul { margin: 0; padding-left: 0; font-size: 15px; list-style: none; }
@@ -286,6 +289,16 @@ footer { margin-top: 18px; color: var(--text-secondary); font-size: 13px; }
         <select class="dd" id="profSel"></select>
       </div>
       <div class="fgroup">
+        <span class="glabel">行情</span>
+        <select class="dd" id="marketSel">
+          <option value="forever.pvp.horde.cn" selected>PVP 部落</option>
+          <option value="forever.pvp.alliance.cn">PVP 联盟</option>
+          <option value="forever.normal.horde.cn">普通 部落</option>
+          <option value="forever.normal.alliance.cn">普通 联盟</option>
+        </select>
+        <span class="chart-note" id="marketNote"></span>
+      </div>
+      <div class="fgroup">
         <span class="glabel">搜索</span>
         <input type="text" id="enchSearch" placeholder="输入配方名或部位，如：护腕 / 耐力 / 武器…">
       </div>
@@ -321,8 +334,10 @@ let chart = null;
 let DATA = null;
 let ENCH = null;          // professions.json 数据
 let curProfKey = "enchanting";  // 当前选中的专业
+let PRICES = null;        // {at, prices: Map<itemId, {price, now, qty, sold}>}
 let enchState = { q: "", slot: "全部", selected: new Set(), mineOnly: false,
-                  marks: new Set(), editMode: false };
+                  marks: new Set(), editMode: false,
+                  market: "forever.pvp.horde.cn" };
 let ghToken = null;  // 解密后的 GitHub 令牌（仅内存，页面刷新即消失）
 
 // 当前专业的配方列表
@@ -515,7 +530,89 @@ function renderTable() {
     `<td class="num">${r.total != null ? r.total : "—"}</td></tr>`).join("");
 }
 
-/* ---------------- 附魔 ---------------- */
+/* ---------------- 行情（AHledger 拍卖行价格表） ---------------- */
+
+// 解析 AHL1 文本格式：首行 AHL1|市场|时间戳|条目数，之后每行 物品ID:现价:…:挂单数:7天中位价:…:…:…:…:成交×10
+function parseAhl(text) {
+  const lines = text.split(/\r?\n/);
+  const header = (lines[0] || "").split("|");
+  const at = Number(header[2]) * 1000;
+  const prices = new Map();
+  for (const line of lines.slice(1)) {
+    if (!line.trim()) continue;
+    const p = line.split(":");
+    const id = Number(p[0]);
+    const now = Number(p[1]);
+    const price = Number(p[4]) || now;
+    const qty = Number(p[3]);
+    const soldRaw = p[8];
+    const sold = soldRaw === "" || soldRaw === undefined ? undefined : Number(soldRaw) / 10;
+    if (price > 0) prices.set(id, { price, now: now || price, qty, sold });
+  }
+  return { at, prices };
+}
+
+async function loadPrices() {
+  const key = enchState.market;
+  try {
+    const cached = localStorage.getItem("wh-ah:" + key);
+    if (cached) {
+      const c = JSON.parse(cached);
+      if (c.body && Date.now() - c.t < 3600 * 1000) {  // 1小时内直接用缓存
+        PRICES = parseAhl(c.body);
+        return;
+      }
+    }
+  } catch (e) { /* 缓存损坏则重新拉取 */ }
+  const r = await fetch("https://api.ahledger.com/v1/pricetable/" + key,
+                        { cache: "no-store" });
+  if (!r.ok) throw new Error("行情 HTTP " + r.status);
+  const body = await r.text();
+  PRICES = parseAhl(body);
+  try {
+    localStorage.setItem("wh-ah:" + key, JSON.stringify({ t: Date.now(), body }));
+  } catch (e) { /* localStorage 满则放弃缓存 */ }
+}
+
+// 铜币 -> "X金Y银" 或 "X.XX金"
+function fmtGold(c) {
+  if (c == null || isNaN(c)) return "—";
+  const g = Math.floor(c / 10000);
+  const s = Math.floor((c % 10000) / 100);
+  if (g >= 100) return (c / 10000).toFixed(1) + "金";
+  if (g > 0) return s > 0 ? `${g}金${s}银` : `${g}金`;
+  if (s > 0) return `${s}银`;
+  return `${c}铜`;
+}
+
+function matPrice(m) {
+  if (!PRICES || m.id == null) return null;
+  const p = PRICES.prices.get(m.id);
+  return p && p.price > 0 ? p.price : null;
+}
+
+// 配方的材料成本（铜），部分材料无价返回 -1 表示不完整
+function recipeCost(r) {
+  if (!PRICES) return null;
+  let total = 0;
+  let complete = true;
+  for (const m of r.materials) {
+    const p = matPrice(m);
+    if (p == null) { complete = false; continue; }
+    total += p * m.qty;
+  }
+  return complete ? total : -1;
+}
+
+function marketNoteText() {
+  if (!PRICES) return "";
+  const t = new Date(PRICES.at);
+  const hh = String(t.getHours()).padStart(2, "0");
+  const mm = String(t.getMinutes()).padStart(2, "0");
+  return `7天中位价 · 更新于 ${hh}:${mm}`;
+}
+
+/* ---------------- 附魔/专业 ---------------- */
 
 const GH_API = "https://api.github.com/repos/zouxt94/wow-gold/contents/my_enchants.txt";
 
@@ -664,11 +761,16 @@ function renderEnchList() {
     const sk = r.skill ? `黄${r.skill.yellow} · 绿${r.skill.green} · 灰${r.skill.grey}` : "";
     const sel = enchState.selected.has(r.id) ? " sel" : "";
     const own = enchState.marks.has(r.name) ? `<span class="rx-own">✓ 我有</span>` : "";
+    const cost = recipeCost(r);
+    const costHtml = cost == null ? "" : (cost < 0
+      ? `<div class="rx-cost">材料成本：部分材料暂无价</div>`
+      : `<div class="rx-cost">材料成本 ≈ ${fmtGold(cost)}</div>`);
     return `<div class="rx${sel}" data-id="${r.id}">
       <div><span class="rx-name">${r.name}</span><span class="rx-slot">${r.slot}</span>${own}</div>
       ${r.effect ? `<div class="rx-effect">${r.effect}</div>` : ""}
       ${sk ? `<div class="rx-skill">${sk}</div>` : ""}
       <div class="rx-mats">${mats}</div>
+      ${costHtml}
     </div>`;
   }).join("");
   wrap.querySelectorAll(".rx").forEach(el => {
@@ -715,14 +817,30 @@ function renderCart() {
     });
   }
   const totals = new Map();
-  sel.forEach(r => r.materials.forEach(m =>
-    totals.set(m.name, (totals.get(m.name) || 0) + m.qty)));
+  sel.forEach(r => r.materials.forEach(m => {
+    const e = totals.get(m.name) || { qty: 0, id: m.id };
+    e.qty += m.qty;
+    totals.set(m.name, e);
+  }));
   const matsBox = $("#cartMats");
   if (!totals.size) {
     matsBox.innerHTML = `<span class="cart-empty">—</span>`;
   } else {
-    matsBox.innerHTML = `<ul class="mats-list">` + [...totals.entries()].map(([n, q]) =>
-      `<li>${n} × ${q}</li>`).join("") + `</ul>`;
+    let totalCost = 0;
+    let hasMissing = false;
+    const rows = [...totals.entries()].map(([n, e]) => {
+      const p = PRICES ? PRICES.prices.get(e.id) : null;
+      const price = p && p.price > 0 ? p.price : null;
+      if (price != null) totalCost += price * e.qty;
+      else hasMissing = true;
+      return `<li>${n} × ${e.qty}` +
+             (price != null ? `<span class="mat-price">${fmtGold(price)}/个 · 小计 ${fmtGold(price * e.qty)}</span>` : ``) +
+             `</li>`;
+    }).join("");
+    const totalLine = hasMissing
+      ? `<li class="cart-total">合计（部分材料无价）≈ ${fmtGold(totalCost)}+</li>`
+      : `<li class="cart-total">材料成本合计 ≈ ${fmtGold(totalCost)}</li>`;
+    matsBox.innerHTML = `<ul class="mats-list">${rows}${totalLine}</ul>`;
   }
   $("#copyBtn").disabled = !sel.length;
 }
@@ -754,6 +872,15 @@ function renderEnchantSection() {
   renderSlotChips();
   renderEnchList();
   renderCart();
+  // 拉取/刷新行情后重渲染价格
+  loadPrices().then(() => {
+    $("#marketNote").textContent = marketNoteText();
+    renderEnchList();
+    renderCart();
+  }).catch(e => {
+    console.error(e);
+    $("#marketNote").textContent = "行情加载失败";
+  });
 }
 
 /* ---------------- 导航/主题 ---------------- */
@@ -798,6 +925,20 @@ $("#profSel").onchange = (e) => {
   enchState.q = "";
   $("#enchSearch").value = "";
   renderEnchantSection();
+};
+$("#marketSel").onchange = (e) => {
+  enchState.market = e.target.value;
+  PRICES = null;
+  $("#marketNote").textContent = "行情加载中…";
+  renderEnchList();
+  renderCart();
+  loadPrices().then(() => {
+    $("#marketNote").textContent = marketNoteText();
+    renderEnchList();
+    renderCart();
+  }).catch(() => {
+    $("#marketNote").textContent = "行情加载失败";
+  });
 };
 $("#mineOnlyBtn").onclick = () => {
   enchState.mineOnly = !enchState.mineOnly;
