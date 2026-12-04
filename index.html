@@ -565,12 +565,25 @@ async function loadEnchants() {
   ]);
   if (!r1.ok) throw new Error("HTTP " + r1.status);
   ENCH = await r1.json();
-  // 标注文件：一行一个附魔名，# 开头为注释
-  if (r2.ok) {
-    const txt = await r2.text();
-    enchState.marks = new Set(txt.split(/\r?\n/).map(s => s.trim())
-      .filter(s => s && !s.startsWith("#")));
+  applyMarksText(await r2.text());
+}
+
+// 标注文件：一行一个附魔名，# 开头为注释（每5分钟刷新一次，跟上最新编辑）
+function applyMarksText(txt) {
+  enchState.marks = new Set(txt.split(/\r?\n/).map(s => s.trim())
+    .filter(s => s && !s.startsWith("#")));
+  if (ENCH && !document.getElementById("sectionEnchant").hidden) {
+    renderEnchList();
+    renderCart();
   }
+}
+
+async function refreshMarks() {
+  if (enchState.editMode) return;  // 编辑中不刷新，避免覆盖正在进行的勾选
+  try {
+    const r = await fetch("my_enchants.txt?t=" + Date.now());
+    if (r.ok) applyMarksText(await r.text());
+  } catch (e) { /* 忽略刷新失败 */ }
 }
 
 function enchSlots() {
@@ -781,6 +794,7 @@ loadData().then(renderGold).catch(e => {
 setInterval(() => {
   if (document.visibilityState === "visible") {
     loadData().then(renderGold).catch(() => {});
+    refreshMarks();
   }
 }, 5 * 60 * 1000);
 </script>
