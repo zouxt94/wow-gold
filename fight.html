@@ -963,6 +963,15 @@ function loadFile(file) {
         status.textContent = `解析完成：${LOG.fights.length} 场战斗，${LOG.units.size} 个单位（${dt}s）`;
         prog.querySelector("div").style.width = "100%";
         $("#fightListWrap").hidden = LOG.fights.length === 0;
+        if (LOG.fights.length === 0) {
+          $("#fightList").innerHTML = `<div class="card hint" style="text-align:center;padding:26px">
+            这份日志里<b>没有首领战记录</b>。可能的原因：<br><br>
+            ① 记录时没有开启游戏设置里的"高级战斗日志"；<br>
+            ② 记录期间没有发生实际战斗（只在城里/加血等）；<br>
+            ③ 选错了文件——一般选 Logs 文件夹里<b>最大的</b> WoWCombatLog.txt（不带日期的通常是最近一次会话）。<br><br>
+            如果只是没有首领战但有打小怪：暂时只支持按首领战分段展示，后续会加"整段日志"查看。
+          </div>`;
+        }
         renderFightList();
       }, 30);
       return;
