@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>战斗复盘 · 魔兽世界:无限</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface-1: #ffffff;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11, 11, 11, 0.10);
+  --chip-bg: #ffffff;
+  --chip-active-bg: #191919;
+  --chip-active-fg: #ffffff;
+  --card-shadow: 0 1px 3px rgba(11, 11, 11, 0.06);
+  --bg-glow1: rgba(37, 125, 224, 0.07);
+  --bg-glow2: rgba(244, 114, 48, 0.05);
+  --accent: #f47230;
+  --accent2: #257de0;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b;
+  --surface-1: #16181d;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --grid: #2b2e35;
+  --axis: #474747;
+  --border: rgba(255, 255, 255, 0.09);
+  --chip-bg: #1d2026;
+  --chip-active-bg: #efefef;
+  --chip-active-fg: #0b0b0b;
+  --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  --bg-glow1: rgba(51, 140, 237, 0.10);
+  --bg-glow2: rgba(231, 102, 36, 0.07);
+  --accent: #e76624;
+  --accent2: #338ced;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 560px at 12% -8%, var(--bg-glow1), transparent 60%),
+    radial-gradient(950px 500px at 88% -8%, var(--bg-glow2), transparent 60%),
+    var(--page);
+  background-attachment: fixed;
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.wrap { max-width: 1600px; margin: 0 auto; padding: 20px 28px 40px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+header h1 { font-size: 22px; margin: 0; font-weight: 600; }
+header .sub { color: var(--text-secondary); font-size: 14px; }
+header .spacer { flex: 1; }
+a.back { color: var(--text-secondary); text-decoration: none; font-size: 15px; }
+a.back:hover { color: var(--text-primary); }
+.card {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--card-shadow); padding: 14px 18px; margin: 14px 0;
+}
+.drop {
+  border: 2px dashed var(--axis); border-radius: 12px; padding: 42px 20px;
+  text-align: center; color: var(--text-secondary); cursor: pointer;
+  background: var(--surface-1);
+}
+.drop.over { border-color: var(--accent); color: var(--text-primary); }
+.drop .big { font-size: 19px; color: var(--text-primary); margin-bottom: 6px; }
+.progress { height: 8px; background: var(--grid); border-radius: 4px; overflow: hidden; margin-top: 10px; }
+.progress > div { height: 100%; background: var(--accent); width: 0%; transition: width .2s; }
+.fight-row {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+  border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px;
+  cursor: pointer; background: var(--chip-bg);
+}
+.fight-row:hover { border-color: var(--axis); }
+.fight-row.sel { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.fight-row .fname { flex: 1; font-weight: 600; }
+.fight-row .fmeta { color: var(--text-secondary); font-size: 13px; }
+.tag { font-size: 12px; border: 1px solid var(--border); border-radius: 4px; padding: 1px 8px; }
+.tag.ok { color: #0aac23; border-color: #0aac23; }
+.tag.wipe { color: #ec4647; border-color: #ec4647; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 500; cursor: pointer; user-select: none; }
+tr.selrow td { background: rgba(244, 114, 48, 0.08); }
+td.num, th.num { font-variant-numeric: tabular-nums; }
+.death-list { font-size: 14px; }
+.death-list li { margin: 4px 0; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.icon-btn {
+  background: var(--chip-bg); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text-primary); padding: 6px 14px; font-size: 14px; cursor: pointer;
+  font-family: inherit;
+}
+.icon-btn:hover { border-color: var(--axis); }
+.icon-btn.on { background: var(--chip-active-bg); color: var(--chip-active-fg); font-weight: 600; }
+select.dd {
+  appearance: none; background: var(--chip-bg); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 30px 6px 12px;
+  font-size: 14px; cursor: pointer; font-family: inherit;
+}
+canvas { display: block; width: 100%; }
+.tl-wrap { position: relative; }
+.replay-wrap { position: relative; background: #101318; border-radius: 10px; overflow: hidden; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); margin-top: 8px; }
+.legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+.time-readout { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); }
+.phase-row { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 4px 0; }
+.phase-swatch { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+.hint { color: var(--text-secondary); font-size: 13px; }
+.sect { font-size: 17px; font-weight: 600; margin: 18px 0 6px; }
+.spell-list { font-size: 14px; }
+.spell-list td { padding: 3px 8px; }
+@media (max-width: 900px) {
+  .cols { grid-template-columns: 1fr !important; }
+}
+.cols { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; align-items: start; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>战斗复盘</h1>
+    <span class="sub">魔兽世界:无限 · 全部在本机浏览器解析，日志不会上传</span>
+    <span class="spacer"></span>
+    <a class="back" href="./">← 返回面板</a>
+  </header>
+
+  <div class="drop card" id="dropZone">
+    <div class="big">拖入战斗日志文件，或点击选择</div>
+    <div class="hint">文件位置：World of Warcraft\_forever_\Logs\WoWCombatLog*.txt · 需在游戏设置里开启"高级战斗日志"</div>
+    <input type="file" id="fileInput" accept=".txt,text/plain" hidden>
+    <div class="progress" id="parseProgress" hidden><div></div></div>
+    <div class="hint" id="parseStatus"></div>
+  </div>
+
+  <div id="fightListWrap" hidden>
+    <div class="sect">日志中的战斗</div>
+    <div id="fightList"></div>
+  </div>
+
+  <div id="analysisWrap" hidden>
+    <div class="sect">统计面板</div>
+    <div class="card" style="padding:8px 12px">
+      <div id="statsTable"></div>
+    </div>
+
+    <div class="cols">
+      <div>
+        <div class="sect">时间轴 <span class="hint">（拖动游标 · 滚轮缩放 · 点"标记分段"划阶段）</span></div>
+        <div class="card tl-wrap">
+          <canvas id="tlCanvas" height="220"></canvas>
+        </div>
+      </div>
+      <div>
+        <div class="sect">站位回放</div>
+        <div class="card">
+          <div class="toolbar" style="margin-bottom:8px">
+            <button class="icon-btn" id="playBtn">▶ 播放</button>
+            <select class="dd" id="speedSel">
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1x</option>
+              <option value="2">2x</option>
+              <option value="4">4x</option>
+            </select>
+            <span class="time-readout" id="timeReadout">00:00</span>
+            <button class="icon-btn" id="phaseBtn">标记分段</button>
+          </div>
+          <div class="replay-wrap">
+            <canvas id="rpCanvas" height="480"></canvas>
+          </div>
+          <div class="legend">
+            <span><span class="dot" style="background:#e76624"></span>玩家</span>
+            <span><span class="dot" style="background:#ec4647"></span>首领/怪物</span>
+            <span><span class="dot" style="background:#9c9c9c"></span>宠物/召唤物</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sect">战斗分段 <span class="hint">（手动标记，点站位回放里的"标记分段"在当前位置切分）</span></div>
+    <div class="card"><div id="phaseList"><span class="hint">暂无分段标记</span></div></div>
+
+    <div class="sect">死亡回顾</div>
+    <div class="card"><div id="deathList" class="death-list"><span class="hint">本场无死亡记录</span></div></div>
+
+    <div class="sect">技能构成 <span class="hint">（点统计面板中的玩家查看）</span></div>
+    <div class="card"><div id="spellList" class="spell-list"><span class="hint">在统计面板点击一名玩家</span></div></div>
+  </div>
+
+  <footer style="margin-top:20px;color:var(--text-secondary);font-size:13px">
+    解析在本地完成，不联网、不上传、不存储 · 数据仅供个人复盘参考
+  </footer>
+</div>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+
+/* ================= 战斗日志解析 ================= */
+
+// 长格式事件：12前缀 + 14战斗属性 + 5坐标(x,y,uiMapID,facing,level) + 类型尾缀
+// 短格式事件：12前缀 + 少量尾缀
+const LONG_EVENTS = new Set([
+  "SPELL_DAMAGE", "SWING_DAMAGE", "RANGE_DAMAGE", "SPELL_PERIODIC_DAMAGE",
+  "SPELL_HEAL", "SPELL_PERIODIC_HEAL", "SPELL_ENERGIZE", "SPELL_CAST_SUCCESS",
+  "SPELL_MISSED", "SPELL_ABSORBED", "SPELL_SUMMON", "SPELL_DISPEL",
+  "SPELL_STOLEN", "SPELL_INSTAKILL", "SPELL_EXTRA_ATTACKS", "SPELL_DAMAGE_SHIELD",
+  "SPELL_DAMAGE_SHIELD_MISSED", "SPELL_DRAIN", "SPELL_LEECH", "DAMAGE_SPLIT",
+  "DAMAGE_SHIELD", "DAMAGE_SHIELD_MISSED", "SPELL_CREATE", "SPELL_RESURRECT",
+]);
+const DAMAGE_EVENTS = new Set(["SPELL_DAMAGE", "SWING_DAMAGE", "RANGE_DAMAGE",
+  "SPELL_PERIODIC_DAMAGE", "SPELL_DAMAGE_SHIELD", "SPELL_EXTRA_ATTACKS",
+  "DAMAGE_SHIELD", "DAMAGE_SPLIT", "SPELL_LEECH"]);
+const HEAL_EVENTS = new Set(["SPELL_HEAL", "SPELL_PERIODIC_HEAL"]);
+
+function parseTimestamp(ts) {
+  // MM/DD/YYYY HH:MM:SS.mmmm
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})\.(\d+)$/.exec(ts);
+  if (!m) return null;
+  return (((m[3] * 24 + m[4] * 1) * 60 + m[5] * 1) * 60 + m[6] * 1) +
+    parseInt(m[7].padEnd(3, "0"), 10) / 1000;
+}
+
+function splitLine(line) {
+  // 事件行：时间戳 + 事件名 + 逗号分隔字段（引号内逗号不算分隔）
+  const m = /^(\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}:\d{2}\.\d+)\s+([A-Z_0-9]+),(.*)$/.exec(line);
+  if (!m) return null;
+  const fields = [m[2]];
+  let rest = m[3];
+  while (rest.length) {
+    if (rest[0] === '"') {
+      const end = rest.indexOf('",');
+      if (end === -1) { fields.push(rest.slice(1, rest.endsWith('"') ? -1 : undefined)); break; }
+      fields.push(rest.slice(1, end));
+      rest = rest.slice(end + 2);
+    } else {
+      const c = rest.indexOf(",");
+      if (c === -1) { fields.push(rest); break; }
+      fields.push(rest.slice(0, c));
+      rest = rest.slice(c + 1);
+    }
+  }
+  return { t: parseTimestamp(m[1]), event: m[2], f: fields };
+}
+
+// 事件类型 -> 关键字段索引（基于长/短布局）
+const IDX = {
+  srcGUID: 1, srcName: 2, tgtGUID: 5, tgtName: 6,
+  spellID: 9, spellName: 10,
+  posX: 26, posY: 27, facing: 29, level: 30,   // 长格式（1起）
+};
+function num(v) { const n = parseFloat(v); return Number.isFinite(n) ? n : null; }
+
+function isLong(ev) { return LONG_EVENTS.has(ev); }
+
+function unitType(guid) {
+  if (!guid) return "unknown";
+  if (guid.startsWith("Player-")) return "player";
+  if (guid.startsWith("Pet-")) return "pet";
+  if (guid.startsWith("Creature-")) return "npc";
+  if (guid.startsWith("Vehicle-")) return "pet";
+  return "unknown";
+}
+
+class LogData {
+  constructor() {
+    this.units = new Map();      // guid -> {name, type, class:null}
+    this.fights = [];            // {name, id, start, end, success, events}
+    this.mapBounds = null;       // MAP_CHANGE 边界
+    this.startTime = null;
+  }
+  ensureUnit(guid, name) {
+    if (!guid || guid === "0000000000000000") return null;
+    let u = this.units.get(guid);
+    if (!u) { u = { guid, name: name || guid, type: unitType(guid) }; this.units.set(guid, u); }
+    else if (!u.name && name) u.name = name;
+    return u;
+  }
+}
+
+function parseLogText(text, onProgress) {
+  const data = new LogData();
+  const lines = text.split(/\r?\n/);
+  let curFight = null;
+  const total = lines.length;
+  for (let i = 0; i < total; i++) {
+    if (i % 20000 === 0 && onProgress) onProgress(i / total);
+    const line = lines[i];
+    if (!line) continue;
+    const p = splitLine(line);
+    if (!p) continue;
+    const ev = p.event, f = p.f;
+    if (data.startTime === null && p.t !== null) data.startTime = p.t;
+    const t = p.t !== null ? p.t : 0;
+
+    if (ev === "COMBAT_LOG_VERSION" || ev === "ZONE_CHANGE") continue;
+    if (ev === "MAP_CHANGE") {
+      // MAP_CHANGE,mapID,"name",x0,y0,x1,y1[,x2,y2,x3,y3]
+      if (f.length >= 6) {
+        data.mapBounds = { id: f[1], name: f[2], x0: num(f[3]), y0: num(f[4]), x1: num(f[5]), y1: num(f[6]) };
+      }
+      continue;
+    }
+    if (ev === "ENCOUNTER_START") {
+      curFight = { name: f[2] || "未知首领", id: num(f[1]), start: t, end: null,
+                   success: null, events: [] };
+      continue;
+    }
+    if (ev === "ENCOUNTER_END") {
+      if (curFight) {
+        curFight.end = t;
+        curFight.success = num(f[5]) === 1;
+        data.fights.push(curFight);
+        curFight = null;
+      }
+      continue;
+    }
+    const store = curFight ? curFight.events : null;
+
+    if (ev === "COMBATANT_INFO") {
+      // COMBATANT_INFO,guid,name,faction,spec,strength,...（class 位置因版本而异，尽量猜）
+      const u = data.ensureUnit(f[1], f[2]);
+      if (u) { u.faction = num(f[3]); }
+      continue;
+    }
+
+    if (isLong(ev) && f.length >= 31) {
+      const src = data.ensureUnit(f[IDX.srcGUID], f[IDX.srcName]);
+      const tgt = data.ensureUnit(f[IDX.tgtGUID], f[IDX.tgtName]);
+      const x = num(f[IDX.posX]), y = num(f[IDX.posY]);
+      const facing = num(f[IDX.facing]);
+      let amount = null;
+      if (DAMAGE_EVENTS.has(ev)) amount = num(f[31]);           // amount
+      else if (HEAL_EVENTS.has(ev)) amount = num(f[31]);
+      else if (ev === "SPELL_ENERGIZE") amount = num(f[31]);
+      const evRec = {
+        t, type: ev, src: src ? src.guid : null, tgt: tgt ? tgt.guid : null,
+        spell: f[IDX.spellID], spellName: f[IDX.spellName],
+        amount: amount != null ? Math.round(amount) : null,
+        x, y, facing,
+        posValid: x != null && y != null,
+      };
+      if (store) store.push(evRec);
+      else if (ev === "UNIT_DIED") {} // 无事
+      continue;
+    }
+    // 短格式 / 特殊事件
+    if (ev === "UNIT_DIED" || ev === "UNIT_DESTROYED") {
+      const u = data.ensureUnit(f[1], f[2]);
+      if (store) store.push({ t, type: ev, src: u ? u.guid : f[1], tgt: null,
+                              spell: null, spellName: null, amount: null,
+                              x: null, y: null, facing: null, posValid: false });
+      continue;
+    }
+    if (ev === "SPELL_CAST_START") {
+      if (store) store.push({ t, type: ev, src: f[1], tgt: f[5], spell: f[9],
+                              spellName: f[10], amount: null, x: null, y: null,
+                              facing: null, posValid: false });
+      continue;
+    }
+    if (ev.startsWith("SPELL_AURA_")) {
+      if (store) store.push({ t, type: ev, src: f[1], tgt: f[5], spell: f[9],
+                              spellName: f[10], amount: null, x: null, y: null,
+                              facing: null, posValid: false });
+      continue;
+    }
+    if (ev === "PARTY_KILL" || ev === "CHALLENGE_MODE_START" ||
+        ev === "CHALLENGE_MODE_END") {
+      continue;
+    }
+    // 其余事件尽量存
+    if (store) store.push({ t, type: ev, src: f[1], tgt: f[5], spell: f[9],
+                            spellName: f[10], amount: null, x: null, y: null,
+                            facing: null, posValid: false });
+  }
+  if (curFight && curFight.events.length) { curFight.end = curFight.events[curFight.events.length - 1].t; data.fights.push(curFight); }
+  if (onProgress) onProgress(1);
+  return data;
+}
+
+/* ================= 统计 ================= */
+
+function computeStats(data, fight) {
+  const evs = fight.events;
+  const p = new Map();  // guid -> stats
+  function row(g) {
+    if (!p.has(g)) p.set(g, { guid: g, name: data.units.get(g)?.name || g,
+      type: data.units.get(g)?.type || "unknown", damage: 0, heal: 0, taken: 0,
+      deaths: 0, first: Infinity, last: -Infinity, spells: new Map() });
+    return p.get(g);
+  }
+  for (const e of evs) {
+    if (e.type === "UNIT_DIED" || e.type === "UNIT_DESTROYED") {
+      const r = row(e.src); r.deaths++; r.first = Math.min(r.first, e.t); r.last = Math.max(r.last, e.t);
+      continue;
+    }
+    if (e.amount != null) {
+      const st = data.units.get(e.src)?.type, tt = data.units.get(e.tgt)?.type;
+      if (DAMAGE_EVENTS.has(e.type)) {
+        if (st === "player" || st === "pet") {
+          const r = row(e.src);
+          r.damage += e.amount;
+          r.first = Math.min(r.first, e.t); r.last = Math.max(r.last, e.t);
+          const s = r.spells.get(e.spell) || { name: e.spellName || e.spell, total: 0, n: 0 };
+          s.total += e.amount; s.n++; r.spells.set(e.spell, s);
+        }
+        if (tt === "player" || tt === "pet") { const r = row(e.tgt); r.taken += e.amount; }
+      } else if (HEAL_EVENTS.has(e.type)) {
+        if (st === "player" || st === "pet") {
+          const r = row(e.src);
+          r.heal += e.amount;
+          r.first = Math.min(r.first, e.t); r.last = Math.max(r.last, e.t);
+        }
+      }
+    } else if (e.type === "SPELL_CAST_SUCCESS" || e.type === "SPELL_CAST_START") {
+      const st = data.units.get(e.src)?.type;
+      if (st === "player" || st === "pet") {
+        const r = row(e.src);
+        r.first = Math.min(r.first, e.t); r.last = Math.max(r.last, e.t);
+      }
+    }
+  }
+  const dur = Math.max(1, (fight.end || 0) - (fight.start || 0));
+  const rows = [...p.values()].map(r => ({
+    ...r,
+    dps: r.damage / dur, hps: r.heal / dur,
+    active: Math.max(0, r.last - r.first),
+  }));
+  rows.sort((a, b) => b.damage - a.damage);
+  return { rows, dur };
+}
+
+/* ================= 渲染 ================= */
+
+let LOG = null;          // LogData
+let curFightIdx = null;
+let curTime = 0;
+let curDur = 1;
+let selectedGuid = null;
+let phases = [];         // [{t, name}]
+let playing = false;
+let speed = 1;
+let tlZoom = 1;
+let stats = null;
+let posByUnit = null;    // guid -> [{t,x,y,f}]
+let enemyGuids = new Set();
+
+function buildPositions(data, fight) {
+  const map = new Map();
+  const players = new Set(), enemies = new Set();
+  for (const e of fight.events) {
+    if (!e.posValid) continue;
+    if (e.src) {
+      if (!map.has(e.src)) map.set(e.src, []);
+      map.get(e.src).push({ t: e.t, x: e.x, y: e.y, f: e.facing });
+      if (data.units.get(e.src)?.type === "npc" && e.type !== "SPELL_HEAL") enemies.add(e.src);
+      if (data.units.get(e.src)?.type === "player") players.add(e.src);
+    }
+    if (e.tgt) {
+      if (!map.has(e.tgt)) map.set(e.tgt, []);
+      map.get(e.tgt).push({ t: e.t, x: e.x, y: e.y, f: e.facing });
+      if (data.units.get(e.tgt)?.type === "npc") enemies.add(e.tgt);
+      if (data.units.get(e.tgt)?.type === "player") players.add(e.tgt);
+    }
+  }
+  for (const arr of map.values()) arr.sort((a, b) => a.t - b.t);
+  return { map, players: [...players], enemies: [...enemies] };
+}
+
+function posAt(arr, t) {
+  if (!arr || !arr.length) return null;
+  let lo = 0, hi = arr.length - 1, best = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid].t <= t) { best = arr[mid]; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  return best;
+}
+
+function fmtTime(s) {
+  const m = Math.floor(s / 60), ss = Math.floor(s % 60);
+  return `${String(m).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+}
+function fmtNum(n) {
+  if (n == null) return "—";
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+  if (n >= 1e4) return (n / 1e3).toFixed(1) + "k";
+  return String(Math.round(n));
+}
+
+function renderFightList() {
+  const wrap = $("#fightList");
+  wrap.innerHTML = "";
+  LOG.fights.forEach((f, i) => {
+    const dur = f.end != null ? f.end - f.start : 0;
+    const row = document.createElement("div");
+    row.className = "fight-row" + (i === curFightIdx ? " sel" : "");
+    row.innerHTML = `<span class="fname">${f.name}</span>
+      <span class="tag ${f.success ? "ok" : "wipe"}">${f.success ? "击杀" : "灭团"}</span>
+      <span class="fmeta">${fmtTime(dur)} · ${f.events.length} 事件</span>`;
+    row.onclick = () => { curFightIdx = i; openFight(); };
+    wrap.appendChild(row);
+  });
+}
+
+function openFight() {
+  const fight = LOG.fights[curFightIdx];
+  curTime = 0;
+  curDur = Math.max(1, (fight.end || 0) - (fight.start || 0));
+  selectedGuid = null;
+  phases = [];
+  stats = computeStats(LOG, fight);
+  const pm = buildPositions(LOG, fight);
+  posByUnit = pm.map;
+  enemyGuids = new Set(pm.enemies);
+  $("#analysisWrap").hidden = false;
+  renderFightList();
+  renderStats();
+  renderDeaths();
+  renderSpells();
+  renderPhases();
+  drawTimeline();
+  drawReplay();
+  updateReadout();
+  $("#playBtn").textContent = "▶ 播放";
+  playing = false;
+}
+
+function renderStats() {
+  const tb = $("#statsTable");
+  let html = `<table><thead><tr>
+    <th data-k="name">玩家</th><th data-k="type">类型</th>
+    <th class="num" data-k="damage">总伤害</th><th class="num" data-k="dps">DPS</th>
+    <th class="num" data-k="heal">总治疗</th><th class="num" data-k="hps">HPS</th>
+    <th class="num" data-k="taken">承伤</th><th class="num" data-k="deaths">死亡</th>
+    <th class="num" data-k="active">活跃</th></tr></thead><tbody>`;
+  for (const r of stats.rows) {
+    if (r.type !== "player" && r.type !== "pet") continue;
+    html += `<tr class="${r.guid === selectedGuid ? "selrow" : ""}" data-g="${r.guid}">
+      <td>${r.name}</td><td>${r.type === "pet" ? "宠物" : "玩家"}</td>
+      <td class="num">${fmtNum(r.damage)}</td><td class="num">${fmtNum(r.dps)}</td>
+      <td class="num">${fmtNum(r.heal)}</td><td class="num">${fmtNum(r.hps)}</td>
+      <td class="num">${fmtNum(r.taken)}</td><td class="num">${r.deaths}</td>
+      <td class="num">${fmtTime(r.active)}</td></tr>`;
+  }
+  html += `</tbody></table>`;
+  tb.innerHTML = html;
+  tb.querySelectorAll("tbody tr").forEach(tr => {
+    tr.onclick = () => {
+      selectedGuid = tr.dataset.g;
+      renderStats();
+      renderSpells();
+      drawTimeline();
+      drawReplay();
+    };
+  });
+  // 排序
+  tb.querySelectorAll("th[data-k]").forEach(th => {
+    th.onclick = () => {
+      const k = th.dataset.k;
+      const rows = [...stats.rows];
+      rows.sort((a, b) => (b[k] || 0) - (a[k] || 0));
+      stats.rows = rows;
+      renderStats();
+    };
+  });
+}
+
+function renderDeaths() {
+  const fight = LOG.fights[curFightIdx];
+  const deaths = [];
+  for (const e of fight.events) {
+    if (e.type === "UNIT_DIED" || e.type === "UNIT_DESTROYED") {
+      const u = LOG.units.get(e.src);
+      if (u && u.type === "player") {
+        // 死亡前5秒承伤
+        const hits = [];
+        for (const d of fight.events) {
+          if (d.t < e.t - 5 || d.t > e.t || d.tgt !== e.src) continue;
+          if (DAMAGE_EVENTS.has(d.type) && d.amount) hits.push(d);
+        }
+        const total = hits.reduce((s, d) => s + d.amount, 0);
+        const top = [...hits].sort((a, b) => b.amount - a.amount).slice(0, 3);
+        deaths.push({ name: u.name, t: e.t, hits, total, top });
+      }
+    }
+  }
+  const el = $("#deathList");
+  if (!deaths.length) {
+    el.innerHTML = `<span class="hint">本场无玩家死亡</span>`;
+    return;
+  }
+  el.innerHTML = `<ul>` + deaths.map(d =>
+    `<li><b>${d.name}</b> ${fmtTime(d.t - (LOG.fights[curFightIdx].start || 0))} 死亡 ·
+     前5秒承伤 ${fmtNum(d.total)}（${d.top.map(h =>
+       `${LOG.units.get(h.src)?.name || "?"} ${h.spellName || h.spell} ${fmtNum(h.amount)}`).join("、") || "无记录"}）</li>`
+  ).join("") + `</ul>`;
+}
+
+function renderSpells() {
+  const el = $("#spellList");
+  if (!selectedGuid) { el.innerHTML = `<span class="hint">在统计面板点击一名玩家</span>`; return; }
+  const row = stats.rows.find(r => r.guid === selectedGuid);
+  if (!row) { el.innerHTML = `<span class="hint">—</span>`; return; }
+  const spells = [...row.spells.values()].sort((a, b) => b.total - a.total);
+  el.innerHTML = `<table class="spell-list"><thead><tr>
+    <th>技能</th><th class="num">次数</th><th class="num">总伤害</th><th class="num">占比</th>
+    </tr></thead><tbody>` + spells.slice(0, 15).map(s =>
+    `<tr><td>${s.name}</td><td class="num">${s.n}</td>
+     <td class="num">${fmtNum(s.total)}</td>
+     <td class="num">${row.damage ? (s.total / row.damage * 100).toFixed(1) : 0}%</td></tr>`
+  ).join("") + `</tbody></table>`;
+}
+
+function renderPhases() {
+  const el = $("#phaseList");
+  if (!phases.length) { el.innerHTML = `<span class="hint">暂无分段标记</span>`; return; }
+  const cols = ["#f47230", "#00b894", "#6a4ce2", "#f2a600", "#ee7fac", "#257de0"];
+  const sorted = [...phases].sort((a, b) => a.t - b.t);
+  el.innerHTML = sorted.map((p, i) => {
+    const next = sorted[i + 1] ? sorted[i + 1].t : curDur;
+    return `<div class="phase-row">
+      <span class="phase-swatch" style="background:${cols[i % cols.length]}"></span>
+      <span>${p.name || "阶段 " + (i + 1)}</span>
+      <span class="hint">${fmtTime(p.t)} – ${fmtTime(next)}（${fmtTime(Math.max(0, next - p.t))}）</span>
+      <button class="icon-btn" data-i="${i}">删除</button>
+    </div>`;
+  }).join("");
+  el.querySelectorAll("[data-i]").forEach(b => {
+    b.onclick = () => {
+      phases.splice(parseInt(b.dataset.i, 10), 1);
+      renderPhases(); drawTimeline();
+    };
+  });
+}
+
+/* ================= 时间轴 ================= */
+
+const tlCanvas = $("#tlCanvas");
+const tlCtx = tlCanvas.getContext("2d");
+
+function resizeCanvas(c) {
+  const w = c.parentElement.clientWidth - 0;
+  const dpr = window.devicePixelRatio || 1;
+  const h = parseInt(c.getAttribute("height"), 10);
+  c.style.height = h + "px";
+  c.width = w * dpr; c.height = h * dpr;
+  c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  return w;
+}
+
+function drawTimeline() {
+  const W = resizeCanvas(tlCanvas);
+  const H = 220;
+  const ctx = tlCtx;
+  const p = ctx;
+  p.clearRect(0, 0, W, H);
+  const css = getComputedStyle(document.documentElement);
+  const textC = css.getPropertyValue("--text-primary").trim();
+  const text2 = css.getPropertyValue("--text-secondary").trim();
+  const gridC = css.getPropertyValue("--grid").trim();
+  const accent = css.getPropertyValue("--accent").trim() || "#e76624";
+
+  const fight = LOG.fights[curFightIdx];
+  const t0 = fight.start || 0;
+  const axisH = 30;
+  const laneH = 14;
+  const lanes = stats.rows.filter(r => r.type === "player" || r.type === "pet");
+  const laneY = (i) => axisH + 10 + i * (laneH + 6);
+
+  // 阶段带
+  const cols = ["#f47230", "#00b894", "#6a4ce2", "#f2a600", "#ee7fac", "#257de0"];
+  const sorted = [...phases].sort((a, b) => a.t - b.t);
+  sorted.forEach((ph, i) => {
+    const next = sorted[i + 1] ? sorted[i + 1].t : curDur;
+    const x0 = (ph.t / curDur) * W, x1 = (next / curDur) * W;
+    p.fillStyle = cols[i % cols.length] + "22";
+    p.fillRect(x0, 0, Math.max(1, x1 - x0), H - 4);
+  });
+
+  // 每玩家伤害强度（1秒桶）
+  const buckets = new Map();
+  for (const e of fight.events) {
+    if (!DAMAGE_EVENTS.has(e.type) || e.amount == null) continue;
+    const st = LOG.units.get(e.src)?.type;
+    if (st !== "player" && st !== "pet") continue;
+    const b = Math.floor(e.t - t0);
+    const key = e.src + "|" + b;
+    buckets.set(key, (buckets.get(key) || 0) + e.amount);
+  }
+  const maxB = 1;
+  lanes.forEach((r, i) => {
+    const y = laneY(i);
+    p.fillStyle = text2;
+    p.font = "11px system-ui";
+    p.textAlign = "right";
+    p.fillText(r.name.slice(0, 14), 78, y + laneH - 3);
+    p.textAlign = "left";
+    const g = r.guid;
+    let maxV = 0;
+    for (const [k, v] of buckets) { if (k.startsWith(g + "|")) maxV = Math.max(maxV, v); }
+    const totalB = Math.ceil(curDur);
+    for (let b = 0; b < totalB; b++) {
+      const v = buckets.get(g + "|" + b) || 0;
+      if (!v) continue;
+      const x = 84 + (b / curDur) * (W - 92);
+      const w = Math.max(1.5, (1 / curDur) * (W - 92));
+      const alpha = 0.25 + 0.75 * (v / maxV);
+      p.fillStyle = `rgba(231,102,36,${alpha.toFixed(2)})`;
+      p.fillRect(x, y, w, laneH);
+    }
+    if (r.guid === selectedGuid) {
+      p.strokeStyle = accent;
+      p.strokeRect(83, y - 2, W - 90, laneH + 4);
+    }
+  });
+
+  // 时间轴
+  const axY = axisH;
+  p.strokeStyle = gridC;
+  p.beginPath(); p.moveTo(84, axY); p.lineTo(W - 8, axY); p.stroke();
+  const step = Math.max(10, Math.round(curDur / Math.max(6, W / 140)));
+  for (let s = 0; s <= curDur; s += step) {
+    const x = 84 + (s / curDur) * (W - 92);
+    p.strokeStyle = gridC;
+    p.beginPath(); p.moveTo(x, axY - 3); p.lineTo(x, axY + 3); p.stroke();
+    p.fillStyle = text2; p.font = "10px system-ui"; p.textAlign = "center";
+    p.fillText(fmtTime(s), x, axY + 14);
+  }
+  // 游标
+  const cx = 84 + (curTime / curDur) * (W - 92);
+  p.strokeStyle = accent; p.lineWidth = 2;
+  p.beginPath(); p.moveTo(cx, 0); p.lineTo(cx, H - 4); p.stroke();
+  p.lineWidth = 1;
+}
+
+// 时间轴交互
+let tlDrag = false;
+tlCanvas.addEventListener("mousedown", (e) => {
+  tlDrag = true;
+  scrubTimeline(e);
+});
+window.addEventListener("mousemove", (e) => { if (tlDrag) scrubTimeline(e); });
+window.addEventListener("mouseup", () => { tlDrag = false; });
+tlCanvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const rect = tlCanvas.getBoundingClientRect();
+  const W = rect.width;
+  const ratio = (e.clientX - rect.left - 84) / (W - 92);
+  const anchor = curTime / curDur;
+  const zoom = e.deltaY < 0 ? 0.8 : 1.25;
+  // 缩放时间窗（通过 curDur 视角实现简化：改 step）— v1 简化为调整标尺密度
+  tlZoom = Math.max(0.5, Math.min(4, tlZoom * zoom));
+  drawTimeline();
+});
+function scrubTimeline(e) {
+  const rect = tlCanvas.getBoundingClientRect();
+  const W = rect.width;
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left - 84) / (W - 92)));
+  curTime = ratio * curDur;
+  updateReadout();
+  drawTimeline();
+  drawReplay();
+}
+
+/* ================= 站位回放 ================= */
+
+const rpCanvas = $("#rpCanvas");
+const rpCtx = rpCanvas.getContext("2d");
+let lastFrame = 0;
+
+function drawReplay() {
+  const W = resizeCanvas(rpCanvas);
+  const H = 480;
+  const ctx = rpCtx;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#0e1116";
+  ctx.fillRect(0, 0, W, H);
+
+  // 归一化坐标范围
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const arr of posByUnit.values()) {
+    for (const p of arr) {
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+    }
+  }
+  if (!Number.isFinite(minX)) { minX = 0; maxX = 1; minY = 0; maxY = 1; }
+  const pad = 30;
+  const rangeX = Math.max(1, maxX - minX), rangeY = Math.max(1, maxY - minY);
+  const scale = Math.min((W - pad * 2) / rangeX, (H - pad * 2) / rangeY);
+  const ox = (W - rangeX * scale) / 2 - minX * scale;
+  const oy = (H - rangeY * scale) / 2 - minY * scale;
+  function toPx(x, y) { return [ox + x * scale, oy + y * scale]; }
+
+  // 网格
+  ctx.strokeStyle = "rgba(255,255,255,0.05)";
+  const gridStep = 50;
+  for (let gx = minX - (minX % gridStep); gx <= maxX; gx += gridStep) {
+    const [px] = toPx(gx, minY);
+    ctx.beginPath(); ctx.moveTo(px, pad); ctx.lineTo(px, H - pad); ctx.stroke();
+  }
+  for (let gy = minY - (minY % gridStep); gy <= maxY; gy += gridStep) {
+    const [, py] = toPx(minX, gy);
+    ctx.beginPath(); ctx.moveTo(pad, py); ctx.lineTo(W - pad, py); ctx.stroke();
+  }
+
+  // 移动轨迹（选中的玩家）
+  if (selectedGuid) {
+    const arr = posByUnit.get(selectedGuid);
+    if (arr && arr.length > 1) {
+      ctx.strokeStyle = "rgba(51,140,237,0.5)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      let started = false;
+      for (const p of arr) {
+        if (p.t > curTime) break;
+        const [px, py] = toPx(p.x, p.y);
+        if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+  }
+
+  // 单位圆点
+  const drawn = new Set();
+  for (const [guid, arr] of posByUnit) {
+    const p = posAt(arr, curTime);
+    if (!p) continue;
+    const u = LOG.units.get(guid);
+    const type = u?.type || "unknown";
+    const isEnemy = enemyGuids.has(guid);
+    const isSel = guid === selectedGuid;
+    const [px, py] = toPx(p.x, p.y);
+    let r = type === "npc" ? 9 : type === "pet" ? 5 : 8;
+    if (isSel) r += 3;
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    if (isEnemy) ctx.fillStyle = "#ec4647";
+    else if (type === "player") ctx.fillStyle = isSel ? "#338ced" : "#e76624";
+    else ctx.fillStyle = "#9c9c9c";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.6)";
+    ctx.stroke();
+    // 朝向箭头
+    if (p.f != null) {
+      const fx = px + Math.cos(p.f) * (r + 8), fy = py + Math.sin(p.f) * (r + 8);
+      ctx.strokeStyle = "rgba(255,255,255,0.8)";
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(fx, fy); ctx.stroke();
+    }
+    // 名字
+    if (r >= 8 || isSel) {
+      ctx.fillStyle = "#fff";
+      ctx.font = "11px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText((u?.name || guid).slice(0, 12), px, py - r - 5);
+    }
+    drawn.add(guid);
+  }
+
+  // 阶段提示
+  const curPhase = [...phases].sort((a, b) => a.t - b.t)
+    .filter(p => p.t <= curTime).pop();
+  if (curPhase) {
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    ctx.font = "13px system-ui";
+    ctx.textAlign = "left";
+    ctx.fillText("阶段：" + (curPhase.name || "未命名"), 12, 22);
+  }
+}
+
+function updateReadout() {
+  $("#timeReadout").textContent = fmtTime(curTime) + " / " + fmtTime(curDur);
+}
+
+$("#playBtn").onclick = () => {
+  playing = !playing;
+  $("#playBtn").textContent = playing ? "⏸ 暂停" : "▶ 播放";
+  if (playing) requestAnimationFrame(tick);
+};
+$("#speedSel").onchange = (e) => { speed = parseFloat(e.target.value); };
+function tick(ts) {
+  if (!playing) return;
+  const dt = (ts - lastFrame) / 1000;
+  lastFrame = ts;
+  curTime = Math.min(curDur, curTime + dt * speed);
+  if (curTime >= curDur) { playing = false; $("#playBtn").textContent = "▶ 播放"; }
+  updateReadout();
+  drawTimeline();
+  drawReplay();
+  if (playing) requestAnimationFrame(tick);
+}
+rpCanvas.addEventListener("mousedown", (e) => {
+  const rect = rpCanvas.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  curTime = ratio * curDur;
+  updateReadout(); drawTimeline(); drawReplay();
+});
+$("#phaseBtn").onclick = () => {
+  phases.push({ t: curTime, name: "阶段 " + (phases.length + 1) });
+  phases.sort((a, b) => a.t - b.t);
+  renderPhases();
+  drawTimeline();
+};
+
+/* ================= 文件读取 ================= */
+
+$("#dropZone").onclick = () => $("#fileInput").click();
+$("#fileInput").onchange = (e) => { if (e.target.files[0]) loadFile(e.target.files[0]); };
+$("#dropZone").addEventListener("dragover", (e) => {
+  e.preventDefault();
+  $("#dropZone").classList.add("over");
+});
+$("#dropZone").addEventListener("dragleave", () => {
+  $("#dropZone").classList.remove("over");
+});
+$("#dropZone").addEventListener("drop", (e) => {
+  e.preventDefault();
+  $("#dropZone").classList.remove("over");
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) loadFile(f);
+});
+
+function loadFile(file) {
+  const prog = $("#parseProgress");
+  const status = $("#parseStatus");
+  prog.hidden = false;
+  prog.querySelector("div").style.width = "0%";
+  status.textContent = "读取文件 " + (file.size / 1024 / 1024).toFixed(1) + " MB…";
+
+  const CHUNK = 8 * 1024 * 1024;
+  let offset = 0;
+  let leftover = "";
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let logText = "";
+
+  function readNext() {
+    if (offset >= file.size) {
+      if (leftover) logText += leftover;
+      status.textContent = "解析中…";
+      setTimeout(() => {
+        const t0 = performance.now();
+        LOG = parseLogText(logText, (p) => {
+          if (p < 1) {
+            prog.querySelector("div").style.width = (p * 100).toFixed(1) + "%";
+            status.textContent = "解析中 " + (p * 100).toFixed(0) + "%…";
+          }
+        });
+        const dt = ((performance.now() - t0) / 1000).toFixed(1);
+        status.textContent = `解析完成：${LOG.fights.length} 场战斗，${LOG.units.size} 个单位（${dt}s）`;
+        prog.querySelector("div").style.width = "100%";
+        $("#fightListWrap").hidden = LOG.fights.length === 0;
+        renderFightList();
+      }, 30);
+      return;
+    }
+    const slice = file.slice(offset, Math.min(offset + CHUNK, file.size));
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = decoder.decode(new Uint8Array(reader.result), { stream: true });
+      // 保留末尾不完整行
+      const nl = text.lastIndexOf("\n");
+      if (nl !== -1) {
+        logText += leftover + text.slice(0, nl + 1);
+        leftover = text.slice(nl + 1);
+      } else {
+        leftover += text;
+      }
+      offset += CHUNK;
+      prog.querySelector("div").style.width =
+        Math.min(100, (offset / file.size) * 100).toFixed(1) + "%";
+      readNext();
+    };
+    reader.readAsArrayBuffer(slice);
+  }
+  logText = "";
+  readNext();
+}
+
+window.addEventListener("resize", () => {
+  drawTimeline();
+  drawReplay();
+});
+</script>
+</body>
+</html>
