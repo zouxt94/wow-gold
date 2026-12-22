@@ -184,6 +184,7 @@ canvas { display: block; width: 100%; }
         <span class="time-readout" id="timeReadout">00:00</span>
         <button class="icon-btn" id="phaseBtn">标记分段</button>
         <button class="icon-btn" id="viewResetBtn">重置视野</button>
+        <button class="icon-btn" id="calibBtn" title="拖拽对齐神庙平面图，一次标定永久生效">校准背景</button>
         <button class="icon-btn fs-btn" id="fsOpenBtn" title="全屏大窗口回放">⛶ 全屏回放</button>
         <span class="hint" id="zoomHint"></span>
         <span class="legend" style="margin:0">
@@ -275,10 +276,10 @@ const DAMAGE_EVENTS = new Set(["SPELL_DAMAGE", "RANGE_DAMAGE", "SPELL_PERIODIC_D
   "SPELL_LEECH", "SWING_DAMAGE", "SWING_DAMAGE_LANDED", "ENVIRONMENTAL_DAMAGE"]);
 const HEAL_EVENTS = new Set(["SPELL_HEAL", "SPELL_PERIODIC_HEAL"]);
 // 高级块记录的是"目标"位置的事件（伤害类：受害者HP/护甲，坐标是目标站的地方）
-// 其余事件（施法/治疗/能量/平砍）高级块记录的是"来源"位置
+// 其余事件（施法/治疗/能量/平砍SWING_DAMAGE）高级块记录的是"来源"位置
 const TGT_BLOCK_EVENTS = new Set(["SPELL_DAMAGE", "RANGE_DAMAGE", "SPELL_PERIODIC_DAMAGE",
   "SPELL_MISSED", "DAMAGE_SHIELD", "DAMAGE_SPLIT", "ENVIRONMENTAL_DAMAGE",
-  "SPELL_ABSORBED", "SPELL_INSTAKILL"]);
+  "SPELL_ABSORBED", "SPELL_INSTAKILL", "SWING_DAMAGE_LANDED"]);
 
 // 乱码还原：字段文本 -> GBK字节(查表) -> UTF-8解码（整串解码，部分坏字节产生�）
 function fixFieldText(s) {
@@ -359,10 +360,27 @@ function isOwnedUnit(u) {
   return false;
 }
 
-// 背景地图图（mapId -> {url, x0,y0,x1,y1}）
-// 标定方法：拿到神庙日志的 MAP_CHANGE,mapID,"地图名",x0,y0,x1,y1 行后填 x0..y1
-// 例：1477: { url: "maps/temple_1477.jpg", x0: <来自MAP_CHANGE>, y0: ..., x1: ..., y1: ... }
-const MAP_IMAGES = {};
+// 背景地图图：mapId -> {url}。标定参数（图像左上角世界坐标 w0x/w0y + 像素/码 s）
+// 由用户在校准模式里拖拽对齐一次后存 localStorage，无需外部数据
+const MAP_IMAGES = { 1477: { url: "maps/temple_1477.jpg" } };
+const MAP_IMGS = {};
+Object.keys(MAP_IMAGES).forEach(id => {
+  const img = new Image();
+  img.src = MAP_IMAGES[id].url;
+  MAP_IMGS[id] = img;
+});
+// 校准状态：localStorage "fight-mapcalib-<id>" = {w0x, w0y, s}
+function loadMapCalib(id) {
+  try {
+    const raw = localStorage.getItem("fight-mapcalib-" + id);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+function saveMapCalib(id, cal) {
+  try { localStorage.setItem("fight-mapcalib-" + id, JSON.stringify(cal)); } catch (e) {}
+}
+let mapCalib = {};      // mapId -> {w0x, w0y, s}
+let calibMode = false;  // 校准模式
 
 function parseTimestamp(ts) {
   // MM/DD/YYYY HH:MM:SS.mmmm
@@ -1104,15 +1122,33 @@ function drawReplayOn(canvas, ctx, H) {
     ctx.fillText("25码", x1 + 16, y0 + 20);
   }
 
-  // 背景地图图（若已配置）
+  // 背景地图图
   const fight = LOG.fights[curFightIdx];
-  const mapCfg = fight.mapId ? MAP_IMAGES[fight.mapId] : null;
-  if (mapCfg && mapCfg.img && mapCfg.x0 != null) {
-    const [ix0, iy0] = toPx(mapCfg.x0, mapCfg.y0);
-    const [ix1, iy1] = toPx(mapCfg.x1, mapCfg.y1);
-    ctx.globalAlpha = 0.9;
-    ctx.drawImage(mapCfg.img, ix0, iy0, ix1 - ix0, iy1 - iy0);
-    ctx.globalAlpha = 1;
+  let mapId = fight.mapId && MAP_IMAGES[fight.mapId] ? fight.mapId : null;
+  if (!mapId && Object.keys(MAP_IMAGES).length === 1) mapId = Object.keys(MAP_IMAGES)[0];
+  const mapImg = mapId ? MAP_IMGS[mapId] : null;
+  if (mapImg && mapImg.complete && mapImg.naturalWidth) {
+    const cal = mapCalib[mapId];
+    if (cal && cal.s > 0) {
+      // 已标定：(w0x,w0y)=图像左上角的世界坐标；画布向下=世界y减小，自然翻转
+      const iw = mapImg.naturalWidth / cal.s, ih = mapImg.naturalHeight / cal.s;
+      const [px0, py0] = toPx(cal.w0x, cal.w0y);
+      const [px1, py1] = toPx(cal.w0x + iw, cal.w0y - ih);
+      ctx.globalAlpha = 0.9;
+      ctx.drawImage(mapImg, px0, py0, px1 - px0, py1 - py0);
+      ctx.globalAlpha = 1;
+    } else {
+      // 未标定：贴合当前视野（近似参考）
+      const [ix0, iy0] = toPx(b.minX, b.minY);
+      const [ix1, iy1] = toPx(b.maxX, b.maxY);
+      ctx.globalAlpha = 0.32;
+      ctx.drawImage(mapImg, ix0, iy0, ix1 - ix0, iy1 - iy0);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "rgba(255,255,255,0.75)";
+      ctx.font = "12px system-ui";
+      ctx.textAlign = "left";
+      ctx.fillText(calibMode ? "校准中：拖拽移动背景 · 滚轮缩放背景" : "背景未标定：点「校准背景」拖拽对齐一次", 12, H - 8);
+    }
   }
 
   // 全员轨迹（窗口内最近50个点；首领加粗）
@@ -1255,7 +1291,14 @@ function tick(ts) {
   drawReplay();
   if (playing) requestAnimationFrame(tick);
 }
-// 回放画布交互：点击=跳时间，拖拽=平移视角（两个画布通用）
+// 回放画布交互：点击=跳时间，拖拽=平移视角（校准模式下拖拽=移动背景）
+function currentMapId() {
+  const fight = LOG.fights[curFightIdx];
+  let id = fight.mapId && MAP_IMAGES[fight.mapId] ? fight.mapId : null;
+  if (!id && Object.keys(MAP_IMAGES).length === 1) id = Object.keys(MAP_IMAGES)[0];
+  return id;
+}
+let calibMapId = null;
 function setupReplayPointer(canvas) {
   canvas.addEventListener("pointerdown", (e) => {
     canvas.setPointerCapture(e.pointerId);
@@ -1267,6 +1310,13 @@ function setupReplayPointer(canvas) {
     const dx = e.clientX - panState.sx, dy = e.clientY - panState.sy;
     if (Math.hypot(dx, dy) > 4) panState.moved = true;
     if (panState.moved) {
+      if (calibMode && calibMapId && mapCalib[calibMapId]) {
+        const cal = mapCalib[calibMapId];
+        cal.w0x -= dx / lastViewScale;
+        cal.w0y += dy / lastViewScale;
+        drawReplay();
+        return;
+      }
       viewOffset.x = panState.ox - dx / lastViewScale;
       viewOffset.y = panState.oy + dy / lastViewScale;
       drawReplay();
@@ -1286,10 +1336,16 @@ function setupReplayPointer(canvas) {
 setupReplayPointer(rpCanvas);
 setupReplayPointer(fsCanvas);
 
-// 滚轮缩放视野（两个画布）
+// 滚轮缩放视野（校准模式下缩放背景图）
 function setupWheelZoom(canvas) {
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
+    if (calibMode && calibMapId && mapCalib[calibMapId]) {
+      const cal = mapCalib[calibMapId];
+      cal.s = Math.max(0.05, cal.s * (e.deltaY < 0 ? 1.15 : 0.87));
+      drawReplay();
+      return;
+    }
     viewZoom = Math.max(1, Math.min(8, viewZoom * (e.deltaY < 0 ? 1.25 : 0.8)));
     $("#zoomHint").textContent = viewZoom > 1 ? viewZoom.toFixed(1) + "x" : "";
     drawReplay();
@@ -1339,6 +1395,38 @@ $("#viewResetBtn").onclick = () => {
   viewOffset = { x: 0, y: 0 };
   $("#zoomHint").textContent = "";
   drawReplay();
+};
+// 背景标定
+Object.keys(MAP_IMAGES).forEach(id => {
+  const c = loadMapCalib(id);
+  if (c) mapCalib[id] = c;
+});
+$("#calibBtn").onclick = () => {
+  const id = currentMapId();
+  if (!id) { alert("当前没有可用的背景图"); return; }
+  if (!calibMode) {
+    calibMapId = id;
+    if (!mapCalib[id] || !(mapCalib[id].s > 0)) {
+      const img = MAP_IMGS[id];
+      const b = viewBounds || { minX: -100, maxX: 100, minY: -100, maxY: 100 };
+      const s = img.naturalWidth / Math.max(1, b.maxX - b.minX);
+      mapCalib[id] = { w0x: b.minX, w0y: b.maxY, s };
+    }
+    calibMode = true;
+    $("#calibBtn").textContent = "完成校准";
+    $("#calibBtn").style.color = "#0aac23";
+    drawReplay();
+  } else {
+    calibMode = false;
+    if (mapCalib[calibMapId]) {
+      saveMapCalib(calibMapId, mapCalib[calibMapId]);
+      $("#zoomHint").textContent = "标定已保存。把这段参数发给开发者可让所有人免校准：" +
+        JSON.stringify(mapCalib[calibMapId]);
+    }
+    $("#calibBtn").textContent = "校准背景";
+    $("#calibBtn").style.color = "";
+    drawReplay();
+  }
 };
 
 /* ================= 文件读取 ================= */
