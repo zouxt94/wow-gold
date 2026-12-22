@@ -370,6 +370,16 @@ Object.keys(MAP_IMAGES).forEach(id => {
   MAP_IMGS[id] = img;
 });
 // 校准状态：localStorage "fight-mapcalib-<id>" = {w0x, w0y, s}
+// 标定参数 {w0x, w0y, s}：(w0x,w0y)=图像左上角世界坐标，s=像素/码
+// 未标定时自动"覆盖式居中"适配当前视野（保持纵横比），进入校准即从该位置开始拖
+function mapFitCal(mapId, b) {
+  const img = MAP_IMGS[mapId];
+  const rx = Math.max(1, b.maxX - b.minX), ry = Math.max(1, b.maxY - b.minY);
+  const s = Math.max(img.naturalWidth / rx, img.naturalHeight / ry);
+  const W = img.naturalWidth / s, H = img.naturalHeight / s;
+  const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+  return { w0x: cx - W / 2, w0y: cy + H / 2, s };
+}
 function loadMapCalib(id) {
   try {
     const raw = localStorage.getItem("fight-mapcalib-" + id);
@@ -1013,6 +1023,7 @@ let viewBounds = null;   // 平滑视野
 let viewZoom = 1;        // 滚轮缩放
 let viewOffset = { x: 0, y: 0 };  // 拖拽平移（码）
 let lastViewScale = 1;   // 上次绘制的 像素/码
+let lastViewB = null;    // 上次绘制的视野范围
 let fsOpen = false;      // 全屏回放
 let panState = null;
 let bossGuid = null;     // 首领（敌方单位中位置点最多者）
@@ -1090,6 +1101,7 @@ function drawReplayOn(canvas, ctx, H) {
     b = { minX: b.minX + viewOffset.x, maxX: b.maxX + viewOffset.x,
           minY: b.minY + viewOffset.y, maxY: b.maxY + viewOffset.y };
   }
+  lastViewB = b;
   const pad = 36;
   const rangeX = Math.max(1, b.maxX - b.minX), rangeY = Math.max(1, b.maxY - b.minY);
   const scale = Math.min((W - pad * 2) / rangeX, (H - pad * 2) / rangeY);
@@ -1129,25 +1141,18 @@ function drawReplayOn(canvas, ctx, H) {
   const mapImg = mapId ? MAP_IMGS[mapId] : null;
   if (mapImg && mapImg.complete && mapImg.naturalWidth) {
     const cal = mapCalib[mapId];
-    if (cal && cal.s > 0) {
-      // 已标定：(w0x,w0y)=图像左上角的世界坐标；画布向下=世界y减小，自然翻转
-      const iw = mapImg.naturalWidth / cal.s, ih = mapImg.naturalHeight / cal.s;
-      const [px0, py0] = toPx(cal.w0x, cal.w0y);
-      const [px1, py1] = toPx(cal.w0x + iw, cal.w0y - ih);
-      ctx.globalAlpha = 0.9;
-      ctx.drawImage(mapImg, px0, py0, px1 - px0, py1 - py0);
-      ctx.globalAlpha = 1;
-    } else {
-      // 未标定：贴合当前视野（近似参考）
-      const [ix0, iy0] = toPx(b.minX, b.minY);
-      const [ix1, iy1] = toPx(b.maxX, b.maxY);
-      ctx.globalAlpha = 0.32;
-      ctx.drawImage(mapImg, ix0, iy0, ix1 - ix0, iy1 - iy0);
-      ctx.globalAlpha = 1;
+    const c = (cal && cal.s > 0) ? cal : mapFitCal(mapId, b);
+    const W = mapImg.naturalWidth / c.s, H = mapImg.naturalHeight / c.s;
+    const [px0, py0] = toPx(c.w0x, c.w0y);
+    const [px1, py1] = toPx(c.w0x + W, c.w0y - H);
+    ctx.globalAlpha = (cal && cal.s > 0) ? 0.9 : 0.32;
+    ctx.drawImage(mapImg, px0, py0, px1 - px0, py1 - py0);
+    ctx.globalAlpha = 1;
+    if (!(cal && cal.s > 0)) {
       ctx.fillStyle = "rgba(255,255,255,0.75)";
       ctx.font = "12px system-ui";
       ctx.textAlign = "left";
-      ctx.fillText(calibMode ? "校准中：拖拽移动背景 · 滚轮缩放背景" : "背景未标定：点「校准背景」拖拽对齐一次", 12, H - 8);
+      ctx.fillText(calibMode ? "校准中：拖拽移动背景 · 滚轮缩放 · 双击找回" : "背景未标定：点「校准背景」拖拽对齐", 12, H - 8);
     }
   }
 
@@ -1312,8 +1317,8 @@ function setupReplayPointer(canvas) {
     if (panState.moved) {
       if (calibMode && calibMapId && mapCalib[calibMapId]) {
         const cal = mapCalib[calibMapId];
-        cal.w0x -= dx / lastViewScale;
-        cal.w0y += dy / lastViewScale;
+        cal.w0x += dx / lastViewScale;   // 拖右 → 图右移
+        cal.w0y -= dy / lastViewScale;   // 拖下 → 图下移
         drawReplay();
         return;
       }
@@ -1331,6 +1336,14 @@ function setupReplayPointer(canvas) {
       updateReadout(); drawTimeline(); drawReplay();
     }
     panState = null;
+  });
+  canvas.addEventListener("dblclick", () => {
+    // 校准模式双击：背景找回（重新适配当前视野）
+    if (calibMode && calibMapId) {
+      const b = lastViewB || { minX: -100, maxX: 100, minY: -100, maxY: 100 };
+      mapCalib[calibMapId] = mapFitCal(calibMapId, b);
+      drawReplay();
+    }
   });
 }
 setupReplayPointer(rpCanvas);
@@ -1407,14 +1420,18 @@ $("#calibBtn").onclick = () => {
   if (!calibMode) {
     calibMapId = id;
     if (!mapCalib[id] || !(mapCalib[id].s > 0)) {
-      const img = MAP_IMGS[id];
-      const b = viewBounds || { minX: -100, maxX: 100, minY: -100, maxY: 100 };
-      const s = img.naturalWidth / Math.max(1, b.maxX - b.minX);
-      mapCalib[id] = { w0x: b.minX, w0y: b.maxY, s };
+      // 重置缩放/平移，视野稳定后再标定；背景自动覆盖式居中
+      viewZoom = 1;
+      viewOffset = { x: 0, y: 0 };
+      viewBounds = null;
+      drawReplay();
+      const b = lastViewB || { minX: -100, maxX: 100, minY: -100, maxY: 100 };
+      mapCalib[id] = mapFitCal(id, b);
     }
     calibMode = true;
     $("#calibBtn").textContent = "完成校准";
     $("#calibBtn").style.color = "#0aac23";
+    $("#zoomHint").textContent = "拖拽移动 · 滚轮缩放 · 双击找回";
     drawReplay();
   } else {
     calibMode = false;
