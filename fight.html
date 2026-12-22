@@ -118,6 +118,21 @@ canvas { display: block; width: 100%; }
 .time-readout { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); }
 .phase-row { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 4px 0; }
 .phase-swatch { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+/* ---- 全屏回放 ---- */
+#fsOverlay {
+  position: fixed; inset: 0; z-index: 1000;
+  background: #0b0d10;
+  display: flex; flex-direction: column;
+}
+#fsOverlay[hidden] { display: none; }
+.fs-toolbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 16px; border-bottom: 1px solid var(--grid);
+  background: var(--surface-1);
+}
+#fsSlider { flex: 1; min-width: 200px; accent-color: #e76624; }
+.fs-canvas-wrap { flex: 1; min-height: 0; padding: 8px; }
+#fsCanvas { width: 100%; height: 100%; display: block; }
 .hint { color: var(--text-secondary); font-size: 13px; }
 .sect { font-size: 17px; font-weight: 600; margin: 18px 0 6px; }
 .spell-list { font-size: 14px; }
@@ -177,6 +192,7 @@ canvas { display: block; width: 100%; }
             <span class="time-readout" id="timeReadout">00:00</span>
             <button class="icon-btn" id="phaseBtn">标记分段</button>
             <button class="icon-btn" id="viewResetBtn">重置视野</button>
+            <button class="icon-btn" id="fsOpenBtn" title="全屏大窗口回放">⛶ 放大</button>
             <span class="hint" id="zoomHint"></span>
           </div>
           <div class="replay-wrap">
@@ -204,6 +220,27 @@ canvas { display: block; width: 100%; }
   <footer style="margin-top:20px;color:var(--text-secondary);font-size:13px">
     解析在本地完成，不联网、不上传、不存储 · 数据仅供个人复盘参考
   </footer>
+</div>
+
+<!-- 全屏回放 -->
+<div id="fsOverlay" hidden>
+  <div class="fs-toolbar">
+    <button class="icon-btn" id="fsPlayBtn">▶ 播放</button>
+    <select class="dd" id="fsSpeedSel">
+      <option value="0.5">0.5x</option>
+      <option value="1" selected>1x</option>
+      <option value="2">2x</option>
+      <option value="4">4x</option>
+    </select>
+    <input type="range" id="fsSlider" min="0" max="1000" value="0" step="1">
+    <span class="time-readout" id="fsTime">00:00</span>
+    <button class="icon-btn" id="fsPhaseBtn">标记分段</button>
+    <button class="icon-btn" id="fsResetBtn">重置视野</button>
+    <button class="icon-btn" id="fsCloseBtn">✕ 退出全屏</button>
+  </div>
+  <div class="fs-canvas-wrap">
+    <canvas id="fsCanvas" data-h="0"></canvas>
+  </div>
 </div>
 
 <script>
@@ -602,6 +639,7 @@ function openFight() {
   curTime = Number.isFinite(firstT) ? Math.min(firstT, curDur) : 0;
   viewBounds = null;  // 重置视野
   viewZoom = 1;
+  viewOffset = { x: 0, y: 0 };
   $("#analysisWrap").hidden = false;
   renderFightList();
   renderStats();
@@ -731,10 +769,11 @@ const tlCtx = tlCanvas.getContext("2d");
 function resizeCanvas(c) {
   const w = Math.round(c.parentElement.clientWidth);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  // 逻辑高度存于 data-h，绝不回读已被 DPR 缩放的 width/height 属性
-  const h = parseFloat(c.dataset.h || "0") || 300;
-  if (c._w === w && c._dpr === dpr) return w;  // 尺寸没变，跳过重置（播放时每帧调用）
-  c._w = w; c._dpr = dpr;
+  // 逻辑高度存于 data-h（0 表示自适应父容器高度），绝不回读已被 DPR 缩放的 width/height 属性
+  const hAttr = parseFloat(c.dataset.h || "0");
+  const h = hAttr > 0 ? hAttr : Math.max(200, Math.round(c.parentElement.clientHeight));
+  if (c._w === w && c._dpr === dpr && c._h === h) return w;  // 尺寸没变，跳过重置（播放时每帧调用）
+  c._w = w; c._dpr = dpr; c._h = h;
   c.style.height = h + "px";
   c.width = Math.round(w * dpr);
   c.height = Math.round(h * dpr);
@@ -860,14 +899,26 @@ function scrubTimeline(e) {
 
 const rpCanvas = $("#rpCanvas");
 const rpCtx = rpCanvas.getContext("2d");
+const fsCanvas = $("#fsCanvas");
+const fsCtx = fsCanvas.getContext("2d");
 let lastFrame = 0;
 let viewBounds = null;   // 平滑视野
 let viewZoom = 1;        // 滚轮缩放
+let viewOffset = { x: 0, y: 0 };  // 拖拽平移（码）
+let lastViewScale = 1;   // 上次绘制的 像素/码
+let fsOpen = false;      // 全屏回放
+let panState = null;
 
 function drawReplay() {
-  const W = resizeCanvas(rpCanvas);
-  const H = 480;
-  const ctx = rpCtx;
+  drawReplayOn(rpCanvas, rpCtx, 480);
+  if (fsOpen) {
+    const h = Math.max(200, Math.round(fsCanvas.parentElement.clientHeight));
+    drawReplayOn(fsCanvas, fsCtx, h);
+  }
+}
+
+function drawReplayOn(canvas, ctx, H) {
+  const W = resizeCanvas(canvas);
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = "#0e1116";
   ctx.fillRect(0, 0, W, H);
@@ -925,9 +976,15 @@ function drawReplay() {
     const rx = (b.maxX - b.minX) / 2 / viewZoom, ry = (b.maxY - b.minY) / 2 / viewZoom;
     b = { minX: cx - rx, maxX: cx + rx, minY: cy - ry, maxY: cy + ry };
   }
+  // 拖拽平移
+  if (viewOffset.x || viewOffset.y) {
+    b = { minX: b.minX + viewOffset.x, maxX: b.maxX + viewOffset.x,
+          minY: b.minY + viewOffset.y, maxY: b.maxY + viewOffset.y };
+  }
   const pad = 36;
   const rangeX = Math.max(1, b.maxX - b.minX), rangeY = Math.max(1, b.maxY - b.minY);
   const scale = Math.min((W - pad * 2) / rangeX, (H - pad * 2) / rangeY);
+  lastViewScale = scale;
   const ox = (W - rangeX * scale) / 2 - b.minX * scale;
   const oy = (H - rangeY * scale) / 2 - b.minY * scale;
   function toPx(x, y) { return [ox + x * scale, oy + y * scale]; }
@@ -1027,11 +1084,14 @@ function drawReplay() {
 
 function updateReadout() {
   $("#timeReadout").textContent = fmtTime(curTime) + " / " + fmtTime(curDur);
+  $("#fsTime").textContent = fmtTime(curTime) + " / " + fmtTime(curDur);
+  if (!fsSliderDrag) $("#fsSlider").value = Math.round((curTime / curDur) * 1000);
 }
 
 $("#playBtn").onclick = () => {
   playing = !playing;
   $("#playBtn").textContent = playing ? "⏸ 暂停" : "▶ 播放";
+  $("#fsPlayBtn").textContent = $("#playBtn").textContent;
   if (playing) { lastFrame = performance.now(); requestAnimationFrame(tick); }
 };
 $("#speedSel").onchange = (e) => { speed = parseFloat(e.target.value); };
@@ -1040,17 +1100,87 @@ function tick(ts) {
   const dt = (ts - lastFrame) / 1000;
   lastFrame = ts;
   curTime = Math.min(curDur, curTime + dt * speed);
-  if (curTime >= curDur) { playing = false; $("#playBtn").textContent = "▶ 播放"; }
+  if (curTime >= curDur) {
+    playing = false;
+    $("#playBtn").textContent = "▶ 播放";
+    $("#fsPlayBtn").textContent = "▶ 播放";
+  }
   updateReadout();
   drawTimeline();
   drawReplay();
   if (playing) requestAnimationFrame(tick);
 }
-rpCanvas.addEventListener("mousedown", (e) => {
-  const rect = rpCanvas.getBoundingClientRect();
-  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-  curTime = ratio * curDur;
-  updateReadout(); drawTimeline(); drawReplay();
+// 回放画布交互：点击=跳时间，拖拽=平移视角（两个画布通用）
+function setupReplayPointer(canvas) {
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    panState = { id: e.pointerId, sx: e.clientX, sy: e.clientY,
+                 moved: false, ox: viewOffset.x, oy: viewOffset.y };
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!panState || e.pointerId !== panState.id) return;
+    const dx = e.clientX - panState.sx, dy = e.clientY - panState.sy;
+    if (Math.hypot(dx, dy) > 4) panState.moved = true;
+    if (panState.moved) {
+      viewOffset.x = panState.ox - dx / lastViewScale;
+      viewOffset.y = panState.oy + dy / lastViewScale;
+      drawReplay();
+    }
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (!panState || e.pointerId !== panState.id) return;
+    if (!panState.moved) {
+      const rect = canvas.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      curTime = ratio * curDur;
+      updateReadout(); drawTimeline(); drawReplay();
+    }
+    panState = null;
+  });
+}
+setupReplayPointer(rpCanvas);
+setupReplayPointer(fsCanvas);
+
+// 滚轮缩放视野（两个画布）
+function setupWheelZoom(canvas) {
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    viewZoom = Math.max(1, Math.min(8, viewZoom * (e.deltaY < 0 ? 1.25 : 0.8)));
+    $("#zoomHint").textContent = viewZoom > 1 ? viewZoom.toFixed(1) + "x" : "";
+    drawReplay();
+  }, { passive: false });
+}
+setupWheelZoom(rpCanvas);
+setupWheelZoom(fsCanvas);
+
+// 全屏回放
+$("#fsOpenBtn").onclick = () => {
+  fsOpen = true;
+  $("#fsOverlay").hidden = false;
+  document.body.style.overflow = "hidden";
+  updateReadout();
+  drawReplay();
+};
+$("#fsCloseBtn").onclick = () => {
+  fsOpen = false;
+  $("#fsOverlay").hidden = true;
+  document.body.style.overflow = "";
+};
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && fsOpen) $("#fsCloseBtn").click();
+});
+$("#fsPlayBtn").onclick = () => $("#playBtn").click();
+$("#fsSpeedSel").onchange = (e) => { speed = parseFloat(e.target.value); };
+$("#fsPhaseBtn").onclick = () => $("#phaseBtn").click();
+$("#fsResetBtn").onclick = () => $("#viewResetBtn").click();
+let fsSliderDrag = false;
+$("#fsSlider").addEventListener("pointerdown", () => { fsSliderDrag = true; });
+window.addEventListener("pointerup", () => { fsSliderDrag = false; });
+$("#fsSlider").addEventListener("input", (e) => {
+  curTime = (parseFloat(e.target.value) / 1000) * curDur;
+  updateReadout();
+  drawTimeline();
+  drawReplay();
 });
 $("#phaseBtn").onclick = () => {
   phases.push({ t: curTime, name: "阶段 " + (phases.length + 1) });
@@ -1061,16 +1191,10 @@ $("#phaseBtn").onclick = () => {
 $("#viewResetBtn").onclick = () => {
   viewZoom = 1;
   viewBounds = null;
+  viewOffset = { x: 0, y: 0 };
   $("#zoomHint").textContent = "";
   drawReplay();
 };
-// 滚轮缩放视野
-rpCanvas.addEventListener("wheel", (e) => {
-  e.preventDefault();
-  viewZoom = Math.max(1, Math.min(8, viewZoom * (e.deltaY < 0 ? 1.25 : 0.8)));
-  $("#zoomHint").textContent = viewZoom > 1 ? viewZoom.toFixed(1) + "x" : "";
-  drawReplay();
-}, { passive: false });
 
 /* ================= 文件读取 ================= */
 
