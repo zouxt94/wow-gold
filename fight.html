@@ -274,6 +274,11 @@ const DAMAGE_EVENTS = new Set(["SPELL_DAMAGE", "RANGE_DAMAGE", "SPELL_PERIODIC_D
   "SPELL_DAMAGE_SHIELD", "SPELL_EXTRA_ATTACKS", "DAMAGE_SHIELD", "DAMAGE_SPLIT",
   "SPELL_LEECH", "SWING_DAMAGE", "SWING_DAMAGE_LANDED", "ENVIRONMENTAL_DAMAGE"]);
 const HEAL_EVENTS = new Set(["SPELL_HEAL", "SPELL_PERIODIC_HEAL"]);
+// 高级块记录的是"目标"位置的事件（伤害类：受害者HP/护甲，坐标是目标站的地方）
+// 其余事件（施法/治疗/能量/平砍）高级块记录的是"来源"位置
+const TGT_BLOCK_EVENTS = new Set(["SPELL_DAMAGE", "RANGE_DAMAGE", "SPELL_PERIODIC_DAMAGE",
+  "SPELL_MISSED", "DAMAGE_SHIELD", "DAMAGE_SPLIT", "ENVIRONMENTAL_DAMAGE",
+  "SPELL_ABSORBED", "SPELL_INSTAKILL"]);
 
 // 乱码还原：字段文本 -> GBK字节(查表) -> UTF-8解码（整串解码，部分坏字节产生�）
 function fixFieldText(s) {
@@ -321,12 +326,28 @@ const CLASS_SPELLS = {
 // 能量类型 -> 职业（1=怒气 2=集中值 3=能量；0=法力不唯一）
 const POWER_CLASS = { 1: "战士", 2: "猎人", 3: "盗贼" };
 const CLASS_INFO = {
-  "战士": { c: "#C79C6E", t: "战" }, "圣骑士": { c: "#F58CBA", t: "骑" },
-  "猎人": { c: "#ABD473", t: "猎" }, "盗贼": { c: "#FFF569", t: "贼" },
-  "牧师": { c: "#F0F0F0", t: "牧" }, "萨满": { c: "#0070DE", t: "萨" },
-  "法师": { c: "#40C7EB", t: "法" }, "术士": { c: "#8787ED", t: "术" },
-  "德鲁伊": { c: "#FF7D0A", t: "德" },
+  "战士": { c: "#C79C6E", t: "战", icon: "icons/class_warrior.jpg" },
+  "圣骑士": { c: "#F58CBA", t: "骑", icon: "icons/class_paladin.jpg" },
+  "猎人": { c: "#ABD473", t: "猎", icon: "icons/class_hunter.jpg" },
+  "盗贼": { c: "#FFF569", t: "贼", icon: "icons/class_rogue.jpg" },
+  "牧师": { c: "#F0F0F0", t: "牧", icon: "icons/class_priest.jpg" },
+  "萨满": { c: "#0070DE", t: "萨", icon: "icons/class_shaman.jpg" },
+  "法师": { c: "#40C7EB", t: "法", icon: "icons/class_mage.jpg" },
+  "术士": { c: "#8787ED", t: "术", icon: "icons/class_warlock.jpg" },
+  "德鲁伊": { c: "#FF7D0A", t: "德", icon: "icons/class_druid.jpg" },
 };
+// 职业图标图片缓存
+const CLASS_ICON_IMGS = {};
+function classIcon(cls) {
+  const ci = CLASS_INFO[cls];
+  if (!ci || !ci.icon) return null;
+  if (!CLASS_ICON_IMGS[cls]) {
+    const img = new Image();
+    img.src = ci.icon;
+    CLASS_ICON_IMGS[cls] = img;
+  }
+  return CLASS_ICON_IMGS[cls];
+}
 // 玩家拥有的召唤物（宠物/图腾等）：按 GUID 类型或名字识别
 function isOwnedUnit(u) {
   if (!u) return false;
@@ -474,11 +495,15 @@ function parseLogText(text, onProgress) {
         amount = num(f[amountI]);
         if (amount != null) amount = Math.round(amount);
       }
+      // 坐标归属：伤害类事件坐标属于目标，其余事件坐标属于来源
+      const posOwner = TGT_BLOCK_EVENTS.has(ev) ? tgt : src;
       const evRec = {
         t, type: ev, src: src ? src.guid : null, tgt: tgt ? tgt.guid : null,
         spell: spellBased ? f[9] : null, spellName: spellBased ? f[10] : null,
         amount, x, y, facing,
-        posValid: x != null && y != null && (Math.abs(x) > 1 || Math.abs(y) > 1),
+        posValid: posOwner != null && x != null && y != null &&
+                  (Math.abs(x) > 1 || Math.abs(y) > 1),
+        posOwner: posOwner ? posOwner.guid : null,
       };
       if (store) store.push(evRec);
       continue;
@@ -595,20 +620,13 @@ function buildPositions(data, fight) {
   for (const e of fight.events) {
     if (!e.posValid) continue;
     const rt = e.t - t0;
-    const uSrc = data.units.get(e.src);
-    const uTgt = data.units.get(e.tgt);
-    if (e.src) {
-      if (!map.has(e.src)) map.set(e.src, []);
-      map.get(e.src).push({ t: rt, x: e.x, y: e.y, f: e.facing });
-      if (uSrc?.type === "npc" && !isOwnedUnit(uSrc)) enemies.add(e.src);
-      if (uSrc?.type === "player") players.add(e.src);
-    }
-    if (e.tgt) {
-      if (!map.has(e.tgt)) map.set(e.tgt, []);
-      map.get(e.tgt).push({ t: rt, x: e.x, y: e.y, f: e.facing });
-      if (uTgt?.type === "npc" && !isOwnedUnit(uTgt)) enemies.add(e.tgt);
-      if (uTgt?.type === "player") players.add(e.tgt);
-    }
+    const g = e.posOwner;
+    if (!g) continue;
+    if (!map.has(g)) map.set(g, []);
+    map.get(g).push({ t: rt, x: e.x, y: e.y, f: e.facing });
+    const ug = data.units.get(g);
+    if (ug?.type === "npc" && !isOwnedUnit(ug)) enemies.add(g);
+    if (ug?.type === "player") players.add(g);
   }
   for (const arr of map.values()) arr.sort((a, b) => a.t - b.t);
   // 过滤"路过单位"：日志会混入全服其他玩家的事件（每人只有几个位置点，散布整张地图），
@@ -1147,10 +1165,19 @@ function drawReplayOn(canvas, ctx, H) {
     ctx.lineWidth = isSel ? 2 : 1;
     ctx.stroke();
     ctx.lineWidth = 1;
-    // 玩家职业单字
+    // 玩家职业图标
     if (type === "player" && !isSel) {
       const ci = CLASS_INFO[u.class];
-      if (ci) {
+      const icon = ci ? classIcon(u.class) : null;
+      if (icon && icon.complete && icon.naturalWidth) {
+        const ir = r + 3;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(px, py, ir, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(icon, px - ir, py - ir, ir * 2, ir * 2);
+        ctx.restore();
+      } else if (ci) {
         ctx.fillStyle = ["盗贼", "牧师", "猎人"].includes(u.class) ? "#0b0b0b" : "#fff";
         ctx.font = "bold 9px system-ui";
         ctx.textAlign = "center";
