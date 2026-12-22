@@ -519,6 +519,16 @@ function buildPositions(data, fight) {
     }
   }
   for (const arr of map.values()) arr.sort((a, b) => a.t - b.t);
+  // 过滤"路过单位"：日志会混入全服其他玩家的事件（每人只有几个位置点，散布整张地图），
+  // 真正参战的单位在本场有大量位置记录（实测参战者 26~565 点，路过者 ≤24 点）
+  const MIN_PTS = 25;
+  for (const [guid, arr] of [...map.entries()]) {
+    if (arr.length < MIN_PTS) {
+      map.delete(guid);
+      players.delete(guid);
+      enemies.delete(guid);
+    }
+  }
   return { map, players: [...players], enemies: [...enemies] };
 }
 
