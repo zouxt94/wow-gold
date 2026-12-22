@@ -608,6 +608,11 @@ function parseLogText(text, onProgress) {
       // 血量（高级块属于 posOwner；随布局偏移同步移动）
       const hpCur = num(f[(spellBased ? 14 : 10) + chosenOff]);
       const hpMax = num(f[(spellBased ? 15 : 11) + chosenOff]);
+      // 标志位（info 字段：近战 0x1=暴击；法术 0x1=暴击）
+      const flags = num(f[(spellBased ? 12 : 8) + chosenOff]) || 0;
+      // 暴击标志（v22 实测：36字段事件在 f[35]，42字段事件在 f[38]；值 '1' 为暴击，2倍伤害已验证）
+      const critIdx = (ev === "SPELL_DAMAGE" || ev === "SPELL_PERIODIC_DAMAGE") ? 38 : 35;
+      const crit = f.length > critIdx && (f[critIdx] || "").trim() === "1";
       // 坐标归属：伤害类事件坐标属于目标，其余事件坐标属于来源
       const posOwner = TGT_BLOCK_EVENTS.has(ev) ? tgt : src;
       const evRec = {
@@ -616,6 +621,8 @@ function parseLogText(text, onProgress) {
         amount, x, y, facing,
         hpCur: hpCur != null && hpCur > 0 ? hpCur : null,
         hpMax: hpMax != null && hpMax > 0 ? hpMax : null,
+        flags,
+        crit, melee: !spellBased,
         posValid: posOwner != null && x != null && y != null &&
                   (Math.abs(x) > 1 || Math.abs(y) > 1),
         posOwner: posOwner ? posOwner.guid : null,
@@ -776,6 +783,18 @@ function hpAt(samples, t) {
   return ans >= 0 ? samples[ans] : null;
 }
 
+function latestAt(arr, t) {
+  // 返回最后一个 t <= curTime 的事件（数据按时间顺序存储）
+  if (!arr || !arr.length) return null;
+  let lo = 0, hi = arr.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid].t <= t) { ans = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  return ans >= 0 ? arr[ans] : null;
+}
+
 function posAt(arr, t) {
   if (!arr || !arr.length) return null;
   let lo = 0, hi = arr.length - 1, bestIdx = 0;
@@ -847,6 +866,10 @@ function openFight() {
   dmgNums = [];
   healNums = [];
   hpSamples = new Map();   // guid -> [{t, cur, max}]
+  bossCasts = [];          // 首领施法 {t, name}
+  panelDmg = new Map();    // guid -> [{t, a, crit, melee, name}] 受击明细
+  panelHeal = new Map();   // guid -> [{t, a, crit, name}] 受治疗明细
+  panelTotals = new Map();
   unitDeathTimes = new Map();
   const t0f = fight.start || 0;
   for (const e of fight.events) {
@@ -857,6 +880,9 @@ function openFight() {
       continue;
     }
     const rt = e.t - t0f;
+    if (bossGuid && e.src === bossGuid && e.type === "SPELL_CAST_SUCCESS" && e.spellName) {
+      bossCasts.push({ t: rt, name: e.spellName });
+    }
     if (e.hpCur != null && e.posOwner) {
       let arr = hpSamples.get(e.posOwner);
       if (!arr) { arr = []; hpSamples.set(e.posOwner, arr); }
@@ -870,9 +896,17 @@ function openFight() {
     const tgtIsPlayer = u && u.type === "player";
     const tgtIsBoss = bossGuid != null && e.tgt === bossGuid;
     if (HEAL_EVENTS.has(e.type) && tgtIsPlayer) {
-      healNums.push({ t: rt, x: e.x, y: e.y, a: e.amount });
+      healNums.push({ t: rt, x: e.x, y: e.y, a: e.amount, crit: e.crit });
+      let arr = panelHeal.get(e.tgt);
+      if (!arr) { arr = []; panelHeal.set(e.tgt, arr); }
+      arr.push({ t: rt, a: e.amount, crit: e.crit, name: e.spellName });
     } else if (DAMAGE_EVENTS.has(e.type) && (tgtIsPlayer || tgtIsBoss)) {
-      dmgNums.push({ t: rt, x: e.x, y: e.y, a: e.amount });
+      dmgNums.push({ t: rt, x: e.x, y: e.y, a: e.amount, crit: e.crit });
+      if (tgtIsPlayer) {
+        let arr = panelDmg.get(e.tgt);
+        if (!arr) { arr = []; panelDmg.set(e.tgt, arr); }
+        arr.push({ t: rt, a: e.amount, crit: e.crit, melee: e.melee, name: e.spellName });
+      }
     }
   }
   // 游标从第一个位置记录时刻开始，避免打开时地图空白
@@ -1156,9 +1190,13 @@ let lastViewB = null;    // 上次绘制的视野范围
 let fsOpen = false;      // 全屏回放
 let panState = null;
 let bossGuid = null;     // 首领（敌方单位中位置点最多者）
-let dmgNums = [];        // 伤害跳字 {t,x,y,a}
-let healNums = [];       // 治疗跳字 {t,x,y,a}
+let dmgNums = [];        // 伤害跳字 {t,x,y,a,crit}
+let healNums = [];       // 治疗跳字 {t,x,y,a,crit}
 let hpSamples = new Map(); // guid -> [{t, cur, max}]
+let bossCasts = [];      // 首领施法播报 {t, name}
+let panelDmg = new Map();  // guid -> [{t,a,crit,melee,name}]
+let panelHeal = new Map(); // guid -> [{t,a,crit,name}]
+let panelTotals = new Map(); // guid -> {dt,ht,dc,hc} 汇总缓存
 let unitDeathTimes = new Map();  // guid -> {t: 死亡时刻, destroyed: 是否销毁(召唤物)}
 
 function drawReplay() {
@@ -1482,14 +1520,15 @@ function drawReplayOn(canvas, ctx, H) {
   for (const { e, age, heal } of nums) {
     const [px, py] = toPx(e.x, e.y);
     const a = 1 - age / 1.2;
-    const rise = 20 * (age / 1.2);
+    const rise = 22 * (age / 1.2);
+    const big = e.crit ? 3 : 0;
     ctx.save();
     ctx.globalAlpha = Math.max(0, a);
-    ctx.font = "bold " + (heal ? 12 : 13) + "px system-ui";
+    ctx.font = "bold " + (heal ? 12 : 13) + big + "px system-ui";
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = heal ? "#3ddc66" : "#ff6b5e";
-    ctx.fillText((heal ? "+" : "-") + e.a, px, py - 10 - rise);
+    ctx.fillStyle = heal ? "#3ddc66" : (e.crit ? "#ffa62e" : "#ff6b5e");
+    ctx.fillText((heal ? "+" : "-") + e.a + (e.crit ? "!" : ""), px, py - 10 - rise);
     ctx.restore();
   }
 
@@ -1517,6 +1556,118 @@ function drawReplayOn(canvas, ctx, H) {
         ctx.fillText(bossName + "  " + Math.round(pct * 100) + "%", W / 2, by + 8);
         ctx.textBaseline = "alphabetic";
       }
+    }
+  }
+
+  // 首领技能播报（血条下方，最近 2.5 秒内施放）
+  if (bossCasts.length) {
+    let latest = null;
+    for (const c of bossCasts) {
+      if (c.t > curTime) break;
+      latest = c;
+    }
+    if (latest && curTime - latest.t <= 2.5) {
+      const label = "⚠ " + latest.name;
+      ctx.font = "bold 14px system-ui";
+      const tw = ctx.measureText(label).width;
+      const px = (W - tw) / 2 - 16, py2 = 52;
+      const age = (curTime - latest.t) / 2.5;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - age * 0.6);
+      ctx.fillStyle = "rgba(180,30,30,0.75)";
+      ctx.fillRect(px - 10, py2 - 16, tw + 20, 26);
+      ctx.fillStyle = "#ffe08a";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, px, py2 - 3);
+      ctx.restore();
+      ctx.textBaseline = "alphabetic";
+    }
+  }
+
+  // 选中单位战斗数据弹窗（右侧半透明）
+  if (selectedGuid) {
+    const su = LOG.units.get(selectedGuid);
+    if (su) {
+      const dmgArr = panelDmg.get(selectedGuid) || [];
+      const healArr = panelHeal.get(selectedGuid) || [];
+      // 汇总（缓存）
+      if (!panelTotals.has(selectedGuid)) {
+        let dt = 0, ht = 0, dc = 0, hc = 0;
+        for (const d of dmgArr) { dt += d.a; if (d.crit) dc++; }
+        for (const h of healArr) { ht += h.a; if (h.crit) hc++; }
+        panelTotals.set(selectedGuid, { dt, ht, dc, hc });
+      }
+      const tot = panelTotals.get(selectedGuid);
+      const lastDmg = latestAt(dmgArr, curTime);
+      const lastHeal = latestAt(healArr, curTime);
+      const pw = 238, ph = 226;
+      const px = W - pw - 12, py2 = 100;
+      ctx.save();
+      ctx.fillStyle = "rgba(13,17,23,0.72)";
+      ctx.fillRect(px, py2, pw, ph);
+      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px, py2, pw, ph);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      let yy = py2 + 24;
+      // 标题
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 14px system-ui";
+      ctx.fillText((su.name || "单位").slice(0, 14), px + 14, yy);
+      ctx.fillStyle = "#9aa4b2";
+      ctx.font = "12px system-ui";
+      const clsTag = su.class ? " · " + su.class : "";
+      ctx.fillText("承伤 " + tot.dt.toLocaleString() + " · 受治疗 " + tot.ht.toLocaleString(), px + 14, yy + 18);
+      if (su.class) {
+        ctx.fillStyle = "#8b95a5";
+        ctx.fillText(su.class, px + 14, yy + 36);
+        yy += 18;
+      }
+      yy += 22;
+      ctx.strokeStyle = "rgba(255,255,255,0.12)";
+      ctx.beginPath(); ctx.moveTo(px + 10, yy); ctx.lineTo(px + pw - 10, yy); ctx.stroke();
+      yy += 20;
+      // 最近受击
+      ctx.fillStyle = "#ff9d93";
+      ctx.font = "bold 12px system-ui";
+      ctx.fillText("最近受击", px + 14, yy);
+      if (lastDmg) {
+        const ago = curTime - lastDmg.t;
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 15px system-ui";
+        ctx.fillText("-" + lastDmg.a.toLocaleString() + (lastDmg.crit ? " 暴击" : ""), px + 14, yy + 18);
+        ctx.fillStyle = "#c6cdd6";
+        ctx.font = "11px system-ui";
+        const typeTag = lastDmg.melee ? "普通攻击" : ("技能「" + (lastDmg.name || "?") + "」");
+        ctx.fillText(typeTag.slice(0, 24), px + 14, yy + 34);
+        ctx.fillStyle = "#7d8794";
+        ctx.fillText(ago.toFixed(1) + " 秒前" + (lastDmg.crit ? " · 暴击" : ""), px + 14, yy + 48);
+      } else {
+        ctx.fillStyle = "#7d8794";
+        ctx.font = "12px system-ui";
+        ctx.fillText("暂无受击记录", px + 14, yy + 18);
+      }
+      yy += 66;
+      // 最近治疗
+      ctx.fillStyle = "#8fe8a8";
+      ctx.font = "bold 12px system-ui";
+      ctx.fillText("最近治疗", px + 14, yy);
+      if (lastHeal) {
+        const ago = curTime - lastHeal.t;
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 15px system-ui";
+        ctx.fillText("+" + lastHeal.a.toLocaleString() + (lastHeal.crit ? " 暴击" : ""), px + 14, yy + 18);
+        ctx.fillStyle = "#7d8794";
+        ctx.font = "11px system-ui";
+        ctx.fillText(ago.toFixed(1) + " 秒前", px + 14, yy + 34);
+      } else {
+        ctx.fillStyle = "#7d8794";
+        ctx.font = "12px system-ui";
+        ctx.fillText("暂无治疗记录", px + 14, yy + 18);
+      }
+      ctx.restore();
     }
   }
 
