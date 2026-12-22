@@ -574,6 +574,7 @@ function openFight() {
     if (arr.length && arr[0].t < firstT) firstT = arr[0].t;
   }
   curTime = Number.isFinite(firstT) ? Math.min(firstT, curDur) : 0;
+  viewBounds = null;  // 重置视野
   $("#analysisWrap").hidden = false;
   renderFightList();
   renderStats();
@@ -833,6 +834,7 @@ function scrubTimeline(e) {
 const rpCanvas = $("#rpCanvas");
 const rpCtx = rpCanvas.getContext("2d");
 let lastFrame = 0;
+let viewBounds = null;   // 平滑视野
 
 function drawReplay() {
   const W = resizeCanvas(rpCanvas);
@@ -842,54 +844,106 @@ function drawReplay() {
   ctx.fillStyle = "#0e1116";
   ctx.fillRect(0, 0, W, H);
 
-  // 归一化坐标范围
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  // 视野：取当前时刻 ±15 秒窗口内的位置，剔除离群点（2-98分位），随时间滑动
+  const t0 = curTime;
+  const pts = [];
   for (const arr of posByUnit.values()) {
     for (const p of arr) {
-      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+      if (p.t < t0 - 15) continue;
+      if (p.t > t0 + 15) break;
+      pts.push(p);
     }
   }
-  if (!Number.isFinite(minX)) { minX = 0; maxX = 1; minY = 0; maxY = 1; }
-  const pad = 30;
-  const rangeX = Math.max(1, maxX - minX), rangeY = Math.max(1, maxY - minY);
+  let b = null;
+  if (pts.length >= 5) {
+    const xs = pts.map(p => p.x).sort((a, c) => a - c);
+    const ys = pts.map(p => p.y).sort((a, c) => a - c);
+    const q = (a, r) => a[Math.max(0, Math.min(a.length - 1, Math.floor(a.length * r)))];
+    b = { minX: q(xs, 0.02), maxX: q(xs, 0.98), minY: q(ys, 0.02), maxY: q(ys, 0.98) };
+    // 最小视野跨度，避免全员站桩时过度放大
+    if (b.maxX - b.minX < 24) { const c = (b.maxX + b.minX) / 2; b.minX = c - 12; b.maxX = c + 12; }
+    if (b.maxY - b.minY < 24) { const c = (b.maxY + b.minY) / 2; b.minY = c - 12; b.maxY = c + 12; }
+  }
+  if (!b) {
+    // 窗口内没点：用全场范围兜底
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const arr of posByUnit.values()) {
+      for (const p of arr) {
+        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+      }
+    }
+    if (!Number.isFinite(minX)) { minX = 0; maxX = 1; minY = 0; maxY = 1; }
+    b = { minX, maxX, minY, maxY };
+  }
+  // 平滑过渡（拖动游标大幅跳变时直接吸附）
+  if (!viewBounds) {
+    viewBounds = b;
+  } else {
+    const jump = Math.abs((b.minX + b.maxX) / 2 - (viewBounds.minX + viewBounds.maxX) / 2) +
+                 Math.abs((b.minY + b.maxY) / 2 - (viewBounds.minY + viewBounds.maxY) / 2);
+    const k = jump > 200 ? 1 : 0.25;
+    viewBounds = {
+      minX: viewBounds.minX + (b.minX - viewBounds.minX) * k,
+      maxX: viewBounds.maxX + (b.maxX - viewBounds.maxX) * k,
+      minY: viewBounds.minY + (b.minY - viewBounds.minY) * k,
+      maxY: viewBounds.maxY + (b.maxY - viewBounds.maxY) * k,
+    };
+  }
+  b = viewBounds;
+  const pad = 36;
+  const rangeX = Math.max(1, b.maxX - b.minX), rangeY = Math.max(1, b.maxY - b.minY);
   const scale = Math.min((W - pad * 2) / rangeX, (H - pad * 2) / rangeY);
-  const ox = (W - rangeX * scale) / 2 - minX * scale;
-  const oy = (H - rangeY * scale) / 2 - minY * scale;
+  const ox = (W - rangeX * scale) / 2 - b.minX * scale;
+  const oy = (H - rangeY * scale) / 2 - b.minY * scale;
   function toPx(x, y) { return [ox + x * scale, oy + y * scale]; }
 
-  // 网格
+  // 网格（每25码一格）
   ctx.strokeStyle = "rgba(255,255,255,0.05)";
-  const gridStep = 50;
-  for (let gx = minX - (minX % gridStep); gx <= maxX; gx += gridStep) {
-    const [px] = toPx(gx, minY);
+  ctx.lineWidth = 1;
+  const gridStep = 25;
+  for (let gx = Math.floor(b.minX / gridStep) * gridStep; gx <= b.maxX; gx += gridStep) {
+    const [px] = toPx(gx, b.minY);
     ctx.beginPath(); ctx.moveTo(px, pad); ctx.lineTo(px, H - pad); ctx.stroke();
   }
-  for (let gy = minY - (minY % gridStep); gy <= maxY; gy += gridStep) {
-    const [, py] = toPx(minX, gy);
+  for (let gy = Math.floor(b.minY / gridStep) * gridStep; gy <= b.maxY; gy += gridStep) {
+    const [, py] = toPx(b.minX, gy);
     ctx.beginPath(); ctx.moveTo(pad, py); ctx.lineTo(W - pad, py); ctx.stroke();
   }
+  // 比例尺（25码）
+  {
+    const [x0, y0] = toPx(b.minX, b.minY);
+    const [x1] = toPx(b.minX + 25, b.minY);
+    ctx.strokeStyle = "rgba(255,255,255,0.6)";
+    ctx.beginPath(); ctx.moveTo(x0 + 12, y0 + 16); ctx.lineTo(x1 + 12, y0 + 16); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.6)";
+    ctx.font = "10px system-ui";
+    ctx.textAlign = "left";
+    ctx.fillText("25码", x1 + 16, y0 + 20);
+  }
 
-  // 移动轨迹（选中的玩家）
-  if (selectedGuid) {
-    const arr = posByUnit.get(selectedGuid);
-    if (arr && arr.length > 1) {
-      ctx.strokeStyle = "rgba(51,140,237,0.5)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      let started = false;
-      for (const p of arr) {
-        if (p.t > curTime) break;
-        const [px, py] = toPx(p.x, p.y);
-        if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-      ctx.lineWidth = 1;
+  // 全员轨迹（窗口内最近50个点）
+  for (const [guid, arr] of posByUnit) {
+    if (!arr.length) continue;
+    const u = LOG.units.get(guid);
+    const isEnemy = enemyGuids.has(guid);
+    const isSel = guid === selectedGuid;
+    ctx.strokeStyle = isSel ? "rgba(51,140,237,0.55)"
+      : isEnemy ? "rgba(236,70,71,0.28)" : "rgba(231,102,36,0.25)";
+    ctx.beginPath();
+    let started = false, count = 0;
+    for (let i = arr.length - 1; i >= 0 && count < 50; i--) {
+      const p = arr[i];
+      if (p.t > curTime) continue;
+      if (curTime - p.t > 15) break;
+      const [px, py] = toPx(p.x, p.y);
+      if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+      count++;
     }
+    if (count > 1) ctx.stroke();
   }
 
   // 单位圆点
-  const drawn = new Set();
   for (const [guid, arr] of posByUnit) {
     const p = posAt(arr, curTime);
     if (!p) continue;
@@ -921,7 +975,6 @@ function drawReplay() {
       ctx.textAlign = "center";
       ctx.fillText((u?.name || guid).slice(0, 12), px, py - r - 5);
     }
-    drawn.add(guid);
   }
 
   // 阶段提示
