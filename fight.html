@@ -867,6 +867,19 @@ function openFight() {
     const bu = LOG.units.get(bossGuid);
     if (bu) bu.name = fight.name || bu.name;
   }
+  // 场地边框：本场战斗全员位置范围（2-98分位，剔除离群点）
+  arenaBounds = null;
+  {
+    const xs = [], ys = [];
+    for (const arr of posByUnit.values()) {
+      for (const p of arr) { xs.push(p.x); ys.push(p.y); }
+    }
+    if (xs.length >= 10) {
+      xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
+      const q = (a, r) => a[Math.max(0, Math.min(a.length - 1, Math.floor(a.length * r)))];
+      arenaBounds = { minX: q(xs, 0.02), maxX: q(xs, 0.98), minY: q(ys, 0.02), maxY: q(ys, 0.98) };
+    }
+  }
   // 跳字事件：伤害/治疗弹跳数字；血量样本：每个单位 HP 随时间
   dmgNums = [];
   healNums = [];
@@ -1224,6 +1237,7 @@ let lastViewB = null;    // 上次绘制的视野范围
 let fsOpen = false;      // 全屏回放
 let panState = null;
 let bossGuid = null;     // 首领（敌方单位中位置点最多者）
+let arenaBounds = null;  // 场地边框（本场战斗全员活动范围）
 let dmgNums = [];        // 伤害跳字 {t,x,y,a,crit}
 let healNums = [];       // 治疗跳字 {t,x,y,a,crit}
 let hpSamples = new Map(); // guid -> [{t, cur, max}]
@@ -1292,6 +1306,22 @@ function drawReplayOn(canvas, ctx, H) {
             minY: bp.y - bh / 2, maxY: bp.y + bh / 2 };
     }
   }
+  // 保证所有人可见：视野扩展至包含所有单位当前位置（含死亡未消失者）
+  for (const [guid, arr] of posByUnit) {
+    const d = unitDeathTimes.get(guid);
+    if (d && d.destroyed && d.t <= curTime) continue;
+    const p = posAt(arr, curTime);
+    if (!p) continue;
+    if (p.x < b.minX) b.minX = p.x;
+    if (p.x > b.maxX) b.maxX = p.x;
+    if (p.y < b.minY) b.minY = p.y;
+    if (p.y > b.maxY) b.maxY = p.y;
+  }
+  // 边缘留白 12%，单位不贴边
+  {
+    const rx = (b.maxX - b.minX) * 0.12, ry = (b.maxY - b.minY) * 0.12;
+    b.minX -= rx; b.maxX += rx; b.minY -= ry; b.maxY += ry;
+  }
   // 平滑过渡（拖动游标大幅跳变时直接吸附）
   if (!viewBounds) {
     viewBounds = b;
@@ -1328,6 +1358,36 @@ function drawReplayOn(canvas, ctx, H) {
   lastViewO = { ox, oy };
   function toPx(x, y) { return [ox + x * scale, oy + y * scale]; }
 
+  // 场地边框（数据驱动：本场战斗全员活动范围，2-98分位）
+  if (arenaBounds) {
+    const [ax0, ay0] = toPx(arenaBounds.minX, arenaBounds.minY);
+    const [ax1, ay1] = toPx(arenaBounds.maxX, arenaBounds.maxY);
+    ctx.fillStyle = "rgba(255,255,255,0.028)";
+    ctx.fillRect(ax0, ay0, ax1 - ax0, ay1 - ay0);
+    ctx.strokeStyle = "rgba(255,255,255,0.25)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([10, 7]);
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(ax0, ay0, ax1 - ax0, ay1 - ay0, 10);
+      ctx.stroke();
+    } else {
+      ctx.strokeRect(ax0, ay0, ax1 - ax0, ay1 - ay0);
+    }
+    ctx.setLineDash([]);
+    // 四角刻度
+    ctx.strokeStyle = "rgba(255,255,255,0.45)";
+    ctx.lineWidth = 2;
+    const tick = 18;
+    for (const [tx, ty, dx, dy] of [
+      [ax0, ay0, 1, 1], [ax1, ay0, -1, 1], [ax0, ay1, 1, -1], [ax1, ay1, -1, -1]]) {
+      ctx.beginPath();
+      ctx.moveTo(tx + dx * tick, ty); ctx.lineTo(tx, ty); ctx.lineTo(tx, ty + dy * tick);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 1;
+  }
+
   // 网格（每25码一格）
   ctx.strokeStyle = "rgba(255,255,255,0.05)";
   ctx.lineWidth = 1;
@@ -1352,45 +1412,8 @@ function drawReplayOn(canvas, ctx, H) {
     ctx.fillText("25码", x1 + 16, y0 + 20);
   }
 
-  // 背景地图图
-  const fight = LOG.fights[curFightIdx];
-  let mapId = fight.mapId && MAP_IMAGES[fight.mapId] ? fight.mapId : null;
-  if (!mapId && Object.keys(MAP_IMAGES).length === 1) mapId = Object.keys(MAP_IMAGES)[0];
-  const mapImg = mapId ? MAP_IMGS[mapId] : null;
-  const mapCfg = mapId ? MAP_IMAGES[mapId] : null;
-  // 校准按钮仅在当前地图无内置标定时显示
-  $("#calibBtn").style.display = (mapCfg && mapCfg.s) ? "none" : "";
-  if (mapImg && mapImg.complete && mapImg.naturalWidth) {
-    if (mapCfg && mapCfg.s) {
-      // 内置标定（含旋转）：图像空间 -> 世界 -> 屏幕
-      const st = Math.sin(mapCfg.theta), ct = Math.cos(mapCfg.theta);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      ctx.save();
-      ctx.setTransform(
-        dpr * scale * mapCfg.s * ct, dpr * scale * mapCfg.s * st,
-        -dpr * scale * mapCfg.s * st, dpr * scale * mapCfg.s * ct,
-        dpr * (ox + scale * mapCfg.tx), dpr * (oy + scale * mapCfg.ty));
-      ctx.globalAlpha = 0.9;
-      ctx.drawImage(mapImg, 0, 0);
-      ctx.restore();
-      ctx.globalAlpha = 1;
-    } else {
-      const cal = mapCalib[mapId];
-      const c = (cal && cal.s > 0) ? cal : mapFitCal(mapId, b);
-      const W = mapImg.naturalWidth / c.s, H = mapImg.naturalHeight / c.s;
-      const [px0, py0] = toPx(c.w0x, c.w0y);
-      const [px1, py1] = toPx(c.w0x + W, c.w0y - H);
-      ctx.globalAlpha = (cal && cal.s > 0) ? 0.9 : 0.32;
-      ctx.drawImage(mapImg, px0, py0, px1 - px0, py1 - py0);
-      ctx.globalAlpha = 1;
-      if (!(cal && cal.s > 0)) {
-        ctx.fillStyle = "rgba(255,255,255,0.75)";
-        ctx.font = "12px system-ui";
-        ctx.textAlign = "left";
-        ctx.fillText(calibMode ? "校准中：拖拽移动背景 · 滚轮缩放 · 双击找回" : "背景未标定：点「校准背景」拖拽对齐", 12, H - 8);
-      }
-    }
-  }
+  // 背景地图图 → 已改为纯边框（无需地图图）
+  $("#calibBtn").style.display = "none";
 
   // 全员轨迹（窗口内最近50个点；首领加粗；死亡后轨迹截止）
   for (const [guid, arr] of posByUnit) {
