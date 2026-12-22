@@ -308,16 +308,18 @@ const BOSS_NAMES = {
 
 // 职业识别：标志性技能/增益的法术ID -> 职业（经典服ID + 本服日志实测ID）
 const CLASS_SPELLS = {
-  6673: "战士", 469: "战士",
+  6673: "战士", 469: "战士", 78: "战士",
   1459: "法师",
   21562: "牧师", 139: "牧师", 17: "牧师",
   1126: "德鲁伊", 467: "德鲁伊", 5185: "德鲁伊", 9858: "德鲁伊", 1328622: "德鲁伊",
-  13165: "猎人", 13163: "猎人", 5118: "猎人", 1130: "猎人",
+  13165: "猎人", 13163: "猎人", 5118: "猎人", 1130: "猎人", 75: "猎人",
   1454: "术士", 31818: "术士", 11689: "术士", 706: "术士",
   8071: "萨满", 3599: "萨满", 8512: "萨满", 5394: "萨满",
   19740: "圣骑士", 465: "圣骑士", 20217: "圣骑士",
   8679: "盗贼", 5171: "盗贼",
 };
+// 能量类型 -> 职业（1=怒气 2=集中值 3=能量；0=法力不唯一）
+const POWER_CLASS = { 1: "战士", 2: "猎人", 3: "盗贼" };
 const CLASS_INFO = {
   "战士": { c: "#C79C6E", t: "战" }, "圣骑士": { c: "#F58CBA", t: "骑" },
   "猎人": { c: "#ABD473", t: "猎" }, "盗贼": { c: "#FFF569", t: "贼" },
@@ -454,9 +456,9 @@ function parseLogText(text, onProgress) {
       const amountI = spellBased ? 31 : 28;
       const src = data.ensureUnit(f[1], f[2]);
       const tgt = data.ensureUnit(f[5], f[6]);
-      // 职业识别：玩家施放标志性技能
+      // 职业识别：玩家施放标志性技能 / 能量类型
       if (src && src.type === "player" && !src.class) {
-        const cls = CLASS_SPELLS[f[9]];
+        const cls = CLASS_SPELLS[f[9]] || POWER_CLASS[num(f[spellBased ? 22 : 18])];
         if (cls) src.class = cls;
       }
       const x = num(f[xI]), y = num(f[xI + 1]);
@@ -1099,12 +1101,18 @@ function drawReplayOn(canvas, ctx, H) {
     ctx.lineWidth = isBoss ? 3.5 : isSel ? 3 : 1.5;
     ctx.beginPath();
     let started = false, count = 0;
+    let prev = null;
     for (let i = arr.length - 1; i >= 0 && count < 50; i--) {
       const p = arr[i];
       if (p.t > curTime) continue;
       if (curTime - p.t > 15) break;
+      // 大跳变断线（传送/换边不连线，避免乱线）
+      if (prev && Math.hypot(p.x - prev.x, p.y - prev.y) > 40) {
+        started = false;
+      }
       const [px, py] = toPx(p.x, p.y);
       if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+      prev = p;
       count++;
     }
     if (count > 1) ctx.stroke();
