@@ -160,7 +160,7 @@ canvas { display: block; width: 100%; }
       <div>
         <div class="sect">时间轴 <span class="hint">（拖动游标 · 滚轮缩放 · 点"标记分段"划阶段）</span></div>
         <div class="card tl-wrap">
-          <canvas id="tlCanvas" height="220"></canvas>
+          <canvas id="tlCanvas" data-h="220"></canvas>
         </div>
       </div>
       <div>
@@ -178,7 +178,7 @@ canvas { display: block; width: 100%; }
             <button class="icon-btn" id="phaseBtn">标记分段</button>
           </div>
           <div class="replay-wrap">
-            <canvas id="rpCanvas" height="480"></canvas>
+            <canvas id="rpCanvas" data-h="480"></canvas>
           </div>
           <div class="legend">
             <span><span class="dot" style="background:#e76624"></span>玩家</span>
@@ -701,11 +701,15 @@ const tlCanvas = $("#tlCanvas");
 const tlCtx = tlCanvas.getContext("2d");
 
 function resizeCanvas(c) {
-  const w = c.parentElement.clientWidth - 0;
-  const dpr = window.devicePixelRatio || 1;
-  const h = parseInt(c.getAttribute("height"), 10);
+  const w = Math.round(c.parentElement.clientWidth);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // 逻辑高度存于 data-h，绝不回读已被 DPR 缩放的 width/height 属性
+  const h = parseFloat(c.dataset.h || "0") || 300;
+  if (c._w === w && c._dpr === dpr) return w;  // 尺寸没变，跳过重置（播放时每帧调用）
+  c._w = w; c._dpr = dpr;
   c.style.height = h + "px";
-  c.width = w * dpr; c.height = h * dpr;
+  c.width = Math.round(w * dpr);
+  c.height = Math.round(h * dpr);
   c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
   return w;
 }
