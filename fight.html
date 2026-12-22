@@ -313,20 +313,41 @@ const BOSS_NAMES = {
 };
 
 // 职业识别：标志性技能/增益的法术ID -> 职业（经典服ID + 本服日志实测ID）
-const CLASS_SPELLS = {
+// 职业识别：本服实测技能ID（权重高）+ 经典ID（权重低，可能撞号）
+const VERIFIED_CLASS_SPELLS = {
+  // 战士（古道长生实测）
+  11566: "战士", 2565: "战士", 11601: "战士", 23924: "战士", 11554: "战士",
+  1240289: "战士", 355: "战士",
+  // 猎人（董事长王小蒙/鲁达实测）
+  75: "猎人", 2643: "猎人", 20906: "猎人", 20904: "猎人", 14325: "猎人",
+  13555: "猎人", 14322: "猎人", 14287: "猎人", 6150: "猎人", 2974: "猎人",
+  5118: "猎人",
+  // 牧师（学长实测）
+  14914: "牧师", 1240849: "牧师", 1240827: "牧师", 27801: "牧师", 1284536: "牧师",
+  10915: "牧师", 10901: "牧师", 10894: "牧师", 988: "牧师", 552: "牧师",
+  14893: "牧师",
+  // 萨满（覆千仞/垂星野实测）
+  15208: "萨满", 10605: "萨满", 408510: "萨满", 10448: "萨满", 10414: "萨满",
+  10587: "萨满", 36936: "萨满", 8143: "萨满", 10463: "萨满", 10627: "萨满",
+  10473: "萨满",
+  // 术士/德鲁伊（首日志实测）
+  31818: "术士", 11689: "术士",
+  9858: "德鲁伊", 1328622: "德鲁伊", 768: "德鲁伊",
+};
+const CLASSIC_CLASS_SPELLS = {
   6673: "战士", 469: "战士", 78: "战士",
   1459: "法师",
   21562: "牧师", 139: "牧师", 17: "牧师", 2050: "牧师", 2051: "牧师",
   2052: "牧师", 2053: "牧师", 2054: "牧师", 2060: "牧师", 2061: "牧师",
   2062: "牧师", 585: "牧师", 589: "牧师", 596: "牧师", 8092: "牧师",
-  1126: "德鲁伊", 467: "德鲁伊", 5185: "德鲁伊", 9858: "德鲁伊", 1328622: "德鲁伊",
-  13165: "猎人", 13163: "猎人", 5118: "猎人", 1130: "猎人", 75: "猎人",
-  1454: "术士", 31818: "术士", 11689: "术士", 706: "术士",
+  1126: "德鲁伊", 467: "德鲁伊", 5185: "德鲁伊",
+  13165: "猎人", 13163: "猎人", 1130: "猎人",
+  1454: "术士", 706: "术士",
   8071: "萨满", 3599: "萨满", 8512: "萨满", 5394: "萨满",
   19740: "圣骑士", 465: "圣骑士", 20217: "圣骑士",
   8679: "盗贼", 5171: "盗贼",
 };
-// 能量类型 -> 职业（1=怒气 2=集中值 3=能量；0=法力不唯一）
+// 能量类型 -> 职业（1=怒气 2=集中值 3=能量；0=法力为负证据）
 const POWER_CLASS = { 1: "战士", 2: "猎人", 3: "盗贼" };
 const CLASS_INFO = {
   "战士": { c: "#C79C6E", t: "战", icon: "icons/class_warrior.jpg" },
@@ -458,9 +479,29 @@ class LogData {
   ensureUnit(guid, name) {
     if (!guid || guid === "0000000000000000") return null;
     let u = this.units.get(guid);
-    if (!u) { u = { guid, name: okName(name) ? name : "", type: unitType(guid) }; this.units.set(guid, u); }
+    if (!u) {
+      u = { guid, name: okName(name) ? name : "", type: unitType(guid),
+            classVotes: new Map(), manaSeen: false };
+      this.units.set(guid, u);
+    }
     else if (!u.name && okName(name)) u.name = name;
     return u;
+  }
+  finalizeClasses() {
+    // 法力负证据：见过法力条的玩家不可能是战士/猎人/盗贼
+    for (const u of this.units.values()) {
+      if (u.type !== "player" || u.class) continue;
+      if (u.manaSeen) {
+        u.classVotes.delete("战士");
+        u.classVotes.delete("猎人");
+        u.classVotes.delete("盗贼");
+      }
+      let best = null, bestScore = 0;
+      for (const [cls, score] of u.classVotes) {
+        if (score > bestScore) { best = cls; bestScore = score; }
+      }
+      if (best && bestScore >= 2) u.class = best;
+    }
   }
 }
 
@@ -514,19 +555,44 @@ function parseLogText(text, onProgress) {
 
     if (isLong(ev) && f.length >= (hasSpellFields(ev) ? 31 : 27)) {
       const spellBased = hasSpellFields(ev);
-      const xI = spellBased ? 26 : 23;
+      const baseI = spellBased ? 26 : 23;
       const amountI = spellBased ? 31 : 28;
       const src = data.ensureUnit(f[1], f[2]);
       const tgt = data.ensureUnit(f[5], f[6]);
-      // 职业识别：玩家施放标志性技能（任何事件都可，spellID 属于施法者）
-      // 能量类型只用于"来源块"事件（伤害类事件的高级块属于目标，会误判）
-      if (src && src.type === "player" && !src.class) {
-        const cls = CLASS_SPELLS[f[9]] ||
-          (!TGT_BLOCK_EVENTS.has(ev) ? POWER_CLASS[num(f[spellBased ? 22 : 18])] : null);
-        if (cls) src.class = cls;
+      // 位置块自校验：不同事件类型高级块长度不同（如 CAST_SUCCESS 少一个字段），
+      // 按 level∈[1,100] 且 facing∈[-7,7] 的合理性自动选择偏移
+      let pos = null;
+      for (const off of [0, -1]) {
+        const xi = baseI + off;
+        if (f.length <= xi + 4) continue;
+        const lv = num(f[xi + 4]);
+        const fc = num(f[xi + 3]);
+        if (lv != null && lv >= 1 && lv <= 100 && fc != null && fc >= -7 && fc <= 7) {
+          pos = { x: num(f[xi]), y: num(f[xi + 1]), facing: fc };
+          break;
+        }
       }
-      const x = num(f[xI]), y = num(f[xI + 1]);
-      const facing = num(f[xI + 3]);
+      if (!pos) pos = { x: num(f[baseI]), y: num(f[baseI + 1]), facing: num(f[baseI + 3]) };
+      const x = pos.x, y = pos.y, facing = pos.facing;
+      // 职业证据收集
+      if (src && src.type === "player") {
+        const sid = spellBased ? f[9] : null;
+        if (sid != null && VERIFIED_CLASS_SPELLS[sid]) {
+          src.classVotes.set(VERIFIED_CLASS_SPELLS[sid],
+            (src.classVotes.get(VERIFIED_CLASS_SPELLS[sid]) || 0) + 3);
+        } else if (sid != null && CLASSIC_CLASS_SPELLS[sid]) {
+          src.classVotes.set(CLASSIC_CLASS_SPELLS[sid],
+            (src.classVotes.get(CLASSIC_CLASS_SPELLS[sid]) || 0) + 1);
+        }
+        if (!TGT_BLOCK_EVENTS.has(ev)) {
+          const pt = num(f[spellBased ? 21 : 18]);
+          if (pt === 0) src.manaSeen = true;                       // 法力=负证据
+          else if (POWER_CLASS[pt]) {
+            src.classVotes.set(POWER_CLASS[pt],
+              (src.classVotes.get(POWER_CLASS[pt]) || 0) + 2);
+          }
+        }
+      }
       // 记录 uiMapID（背景地图用）
       if (curFight && !curFight.mapId) {
         const mId = num(f[spellBased ? 28 : 25]);
@@ -561,7 +627,10 @@ function parseLogText(text, onProgress) {
     }
     if (ev === "SPELL_CAST_START") {
       const u = data.units.get(f[1]);
-      if (u && u.type === "player" && !u.class && CLASS_SPELLS[f[9]]) u.class = CLASS_SPELLS[f[9]];
+      if (u && u.type === "player") {
+        if (VERIFIED_CLASS_SPELLS[f[9]]) u.classVotes.set(VERIFIED_CLASS_SPELLS[f[9]], (u.classVotes.get(VERIFIED_CLASS_SPELLS[f[9]]) || 0) + 3);
+        else if (CLASSIC_CLASS_SPELLS[f[9]]) u.classVotes.set(CLASSIC_CLASS_SPELLS[f[9]], (u.classVotes.get(CLASSIC_CLASS_SPELLS[f[9]]) || 0) + 1);
+      }
       if (store) store.push({ t, type: ev, src: f[1], tgt: f[5], spell: f[9],
                               spellName: f[10], amount: null, x: null, y: null,
                               facing: null, posValid: false });
@@ -569,7 +638,10 @@ function parseLogText(text, onProgress) {
     }
     if (ev.startsWith("SPELL_AURA_")) {
       const u = data.units.get(f[1]);
-      if (u && u.type === "player" && !u.class && CLASS_SPELLS[f[9]]) u.class = CLASS_SPELLS[f[9]];
+      if (u && u.type === "player") {
+        if (VERIFIED_CLASS_SPELLS[f[9]]) u.classVotes.set(VERIFIED_CLASS_SPELLS[f[9]], (u.classVotes.get(VERIFIED_CLASS_SPELLS[f[9]]) || 0) + 3);
+        else if (CLASSIC_CLASS_SPELLS[f[9]]) u.classVotes.set(CLASSIC_CLASS_SPELLS[f[9]], (u.classVotes.get(CLASSIC_CLASS_SPELLS[f[9]]) || 0) + 1);
+      }
       if (store) store.push({ t, type: ev, src: f[1], tgt: f[5], spell: f[9],
                               spellName: f[10], amount: null, x: null, y: null,
                               facing: null, posValid: false });
@@ -585,6 +657,7 @@ function parseLogText(text, onProgress) {
                             facing: null, posValid: false });
   }
   if (curFight && curFight.events.length) { curFight.end = curFight.events[curFight.events.length - 1].t; data.fights.push(curFight); }
+  data.finalizeClasses();
   if (onProgress) onProgress(1);
   return data;
 }
