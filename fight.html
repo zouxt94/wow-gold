@@ -176,6 +176,8 @@ canvas { display: block; width: 100%; }
             </select>
             <span class="time-readout" id="timeReadout">00:00</span>
             <button class="icon-btn" id="phaseBtn">标记分段</button>
+            <button class="icon-btn" id="viewResetBtn">重置视野</button>
+            <span class="hint" id="zoomHint"></span>
           </div>
           <div class="replay-wrap">
             <canvas id="rpCanvas" data-h="480"></canvas>
@@ -534,13 +536,27 @@ function buildPositions(data, fight) {
 
 function posAt(arr, t) {
   if (!arr || !arr.length) return null;
-  let lo = 0, hi = arr.length - 1, best = arr[0];  // 无更早记录时兜底取最早位置
+  let lo = 0, hi = arr.length - 1, bestIdx = 0;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    if (arr[mid].t <= t) { best = arr[mid]; lo = mid + 1; }
+    if (arr[mid].t <= t) { bestIdx = mid; lo = mid + 1; }
     else hi = mid - 1;
   }
-  return best;
+  const a = arr[bestIdx];
+  const b = arr[bestIdx + 1];
+  // 相邻采样点间平滑插值（间隔<=3秒且距离<=80码才插，防止跨传送跳变）
+  if (b && (b.t - a.t) <= 3 && Math.hypot(b.x - a.x, b.y - a.y) <= 80) {
+    const k = (t - a.t) / (b.t - a.t);
+    let f = a.f;
+    if (a.f != null && b.f != null) {
+      let d = b.f - a.f;
+      while (d > Math.PI) d -= 2 * Math.PI;
+      while (d < -Math.PI) d += 2 * Math.PI;
+      f = a.f + d * k;
+    }
+    return { t, x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, f };
+  }
+  return a;
 }
 
 function fmtTime(s) {
@@ -585,6 +601,7 @@ function openFight() {
   }
   curTime = Number.isFinite(firstT) ? Math.min(firstT, curDur) : 0;
   viewBounds = null;  // 重置视野
+  viewZoom = 1;
   $("#analysisWrap").hidden = false;
   renderFightList();
   renderStats();
@@ -845,6 +862,7 @@ const rpCanvas = $("#rpCanvas");
 const rpCtx = rpCanvas.getContext("2d");
 let lastFrame = 0;
 let viewBounds = null;   // 平滑视野
+let viewZoom = 1;        // 滚轮缩放
 
 function drawReplay() {
   const W = resizeCanvas(rpCanvas);
@@ -901,6 +919,12 @@ function drawReplay() {
     };
   }
   b = viewBounds;
+  // 手动缩放（滚轮）
+  if (viewZoom > 1) {
+    const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+    const rx = (b.maxX - b.minX) / 2 / viewZoom, ry = (b.maxY - b.minY) / 2 / viewZoom;
+    b = { minX: cx - rx, maxX: cx + rx, minY: cy - ry, maxY: cy + ry };
+  }
   const pad = 36;
   const rangeX = Math.max(1, b.maxX - b.minX), rangeY = Math.max(1, b.maxY - b.minY);
   const scale = Math.min((W - pad * 2) / rangeX, (H - pad * 2) / rangeY);
@@ -954,6 +978,7 @@ function drawReplay() {
   }
 
   // 单位圆点
+  let labelIdx = 0;
   for (const [guid, arr] of posByUnit) {
     const p = posAt(arr, curTime);
     if (!p) continue;
@@ -978,12 +1003,14 @@ function drawReplay() {
       ctx.strokeStyle = "rgba(255,255,255,0.8)";
       ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(fx, fy); ctx.stroke();
     }
-    // 名字
+    // 名字（标签错开，避免重叠时看不清）
     if (r >= 8 || isSel) {
+      const off = (labelIdx % 3 - 1) * 15;
+      labelIdx++;
       ctx.fillStyle = "#fff";
       ctx.font = "11px system-ui";
       ctx.textAlign = "center";
-      ctx.fillText((u?.name || guid).slice(0, 12), px, py - r - 5);
+      ctx.fillText((u?.name || guid).slice(0, 12), px, py + r + 16 + off);
     }
   }
 
@@ -1031,6 +1058,19 @@ $("#phaseBtn").onclick = () => {
   renderPhases();
   drawTimeline();
 };
+$("#viewResetBtn").onclick = () => {
+  viewZoom = 1;
+  viewBounds = null;
+  $("#zoomHint").textContent = "";
+  drawReplay();
+};
+// 滚轮缩放视野
+rpCanvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  viewZoom = Math.max(1, Math.min(8, viewZoom * (e.deltaY < 0 ? 1.25 : 0.8)));
+  $("#zoomHint").textContent = viewZoom > 1 ? viewZoom.toFixed(1) + "x" : "";
+  drawReplay();
+}, { passive: false });
 
 /* ================= 文件读取 ================= */
 
