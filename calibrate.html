@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>地图标定助手</title>
+<style>
+body {
+  margin: 0; min-height: 100vh; background: #0b0b0b; color: #efefef;
+  font-family: system-ui, "Microsoft YaHei", sans-serif;
+}
+.wrap { max-width: 1100px; margin: 0 auto; padding: 20px; }
+h1 { font-size: 20px; }
+.hint { color: #9c9c9c; font-size: 14px; margin: 6px 0 14px; }
+#imgBox { position: relative; display: inline-block; border: 1px solid #333; border-radius: 8px; overflow: hidden; }
+#imgBox img { display: block; max-width: 100%; }
+.marker {
+  position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+  border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 6px #000;
+  pointer-events: none;
+}
+#result {
+  margin-top: 14px; padding: 12px; background: #16181d; border-radius: 8px;
+  font-family: monospace; font-size: 14px; white-space: pre-wrap;
+  border: 1px solid #2b2e35;
+}
+button {
+  background: #e76624; color: #fff; border: none; border-radius: 8px;
+  padding: 9px 18px; font-size: 15px; cursor: pointer; font-family: inherit; margin-top: 10px;
+}
+button:disabled { opacity: 0.4; }
+.step { color: #f47230; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>地图标定助手 · 神庙</h1>
+  <div class="hint">
+    下面这张是神庙的完整平面图。请按顺序<b>点击两个房间的中心</b>：<br>
+    <span class="step">第1步：点击「伊兰尼库斯的阴影」所在的龙房中心（打最后BOSS的房间）</span><br>
+    <span class="step">第2步：点击「预言者迦玛兰」所在房间的中心</span><br>
+    点完后把下方自动生成的两行参数复制发给开发者即可。
+  </div>
+  <div id="imgBox">
+    <img id="mapImg" src="maps/temple_1477.jpg" alt="神庙平面图">
+  </div>
+  <div id="result">等待点击…</div>
+  <button id="resetBtn" disabled>重新标点</button>
+</div>
+<script>
+const clicks = [];
+const img = document.getElementById("mapImg");
+const box = document.getElementById("imgBox");
+const result = document.getElementById("result");
+
+img.addEventListener("click", (e) => {
+  const r = img.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width;
+  const y = (e.clientY - r.top) / r.height;
+  clicks.push({ x: +x.toFixed(4), y: +y.toFixed(4) });
+  // 打点标记
+  const m = document.createElement("div");
+  m.className = "marker";
+  m.style.left = (x * 100) + "%";
+  m.style.top = (y * 100) + "%";
+  box.appendChild(m);
+  if (clicks.length === 1) {
+    result.textContent = "已点第1个（龙房），请点第2个（迦玛兰房间）…";
+  } else if (clicks.length === 2) {
+    result.textContent = "标定参数（复制发给开发者）：\n" + JSON.stringify(clicks);
+    document.getElementById("resetBtn").disabled = false;
+  }
+});
+document.getElementById("resetBtn").onclick = () => {
+  clicks.length = 0;
+  box.querySelectorAll(".marker").forEach(m => m.remove());
+  result.textContent = "等待点击…";
+  document.getElementById("resetBtn").disabled = true;
+};
+</script>
+</body>
+</html>
