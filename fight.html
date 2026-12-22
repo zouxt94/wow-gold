@@ -1663,7 +1663,38 @@ function drawReplayOn(canvas, ctx, H) {
           }
         }
       }
-      const list = feed.filter((_, i) => !skip.has(i)).slice(-8);
+      // 同一时刻的重复命中合并（±0.05s 同来源同法术）：金额相加 + ×N 标记
+      const merged = [];
+      for (const e of feed) {
+        if (skip.has(feed.indexOf(e))) continue;
+        const last = merged[merged.length - 1];
+        if (last && Math.abs(last.t - e.t) < 0.05 && last.kind === e.kind &&
+            last.src === e.src && last.tgt === e.tgt && last.spell === e.spell) {
+          last.a += e.a;
+          last.multi = (last.multi || 1) + 1;
+          last.crit = last.crit || e.crit;
+        } else {
+          merged.push({ ...e });
+        }
+      }
+      // 均衡选取：确保"受击/受治疗"不被"我的动作"挤出——强制保留
+      // 最近 3 条受击 + 2 条受治疗，其余按时间从新到旧补齐至 8 条
+      const MAXN = 8;
+      const picked = [];
+      const used = new Set();
+      const takeLast = (arr, n) => {
+        for (let i = arr.length - 1; i >= 0 && n > 0; i--) {
+          const idx = merged.indexOf(arr[i]);
+          if (idx >= 0 && !used.has(idx)) { used.add(idx); picked.push(arr[i]); n--; }
+        }
+      };
+      takeLast(merged.filter(e => e.kind === "dmgIn"), 3);
+      takeLast(merged.filter(e => e.kind === "healIn"), 2);
+      for (let i = merged.length - 1; i >= 0 && picked.length < MAXN; i--) {
+        if (!used.has(i)) { used.add(i); picked.push(merged[i]); }
+      }
+      picked.sort((x, y) => x.t - y.t);
+      const list = picked;
       const lineH = 30, pw = 292;
       const ph = 60 + lineH * list.length;
       const px = W - pw - 12, py2 = 100;
@@ -1709,7 +1740,8 @@ function drawReplayOn(canvas, ctx, H) {
         ctx.fillText(rest, px + 14, yy + 24);
         if (e.kind !== "cast") {
           const isHeal = e.kind === "healIn" || e.kind === "healOut";
-          const amtTxt = (isHeal ? "+" : "-") + e.a.toLocaleString();
+          const amtTxt = (isHeal ? "+" : "-") + e.a.toLocaleString() +
+                         (e.multi > 1 ? " ×" + e.multi : "");
           ctx.fillStyle = isHeal ? "#7ee2a0" : "#ff8f84";
           ctx.font = "bold 12px system-ui";
           ctx.fillText(amtTxt, px + 14 + restW + 4, yy + 24);
