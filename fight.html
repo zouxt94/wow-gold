@@ -605,12 +605,17 @@ function parseLogText(text, onProgress) {
         amount = num(f[amountI]);
         if (amount != null) amount = Math.round(amount);
       }
+      // 血量（高级块属于 posOwner；随布局偏移同步移动）
+      const hpCur = num(f[(spellBased ? 14 : 10) + chosenOff]);
+      const hpMax = num(f[(spellBased ? 15 : 11) + chosenOff]);
       // 坐标归属：伤害类事件坐标属于目标，其余事件坐标属于来源
       const posOwner = TGT_BLOCK_EVENTS.has(ev) ? tgt : src;
       const evRec = {
         t, type: ev, src: src ? src.guid : null, tgt: tgt ? tgt.guid : null,
         spell: spellBased ? f[9] : null, spellName: spellBased ? f[10] : null,
         amount, x, y, facing,
+        hpCur: hpCur != null && hpCur > 0 ? hpCur : null,
+        hpMax: hpMax != null && hpMax > 0 ? hpMax : null,
         posValid: posOwner != null && x != null && y != null &&
                   (Math.abs(x) > 1 || Math.abs(y) > 1),
         posOwner: posOwner ? posOwner.guid : null,
@@ -760,6 +765,17 @@ function buildPositions(data, fight) {
   return { map, players: [...players], enemies: [...enemies] };
 }
 
+function hpAt(samples, t) {
+  if (!samples || !samples.length) return null;
+  let lo = 0, hi = samples.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].t <= t) { ans = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  return ans >= 0 ? samples[ans] : null;
+}
+
 function posAt(arr, t) {
   if (!arr || !arr.length) return null;
   let lo = 0, hi = arr.length - 1, bestIdx = 0;
@@ -827,9 +843,10 @@ function openFight() {
     const arr = pm.map.get(g);
     if (arr && arr.length > bossMax) { bossMax = arr.length; bossGuid = g; }
   }
-  // 特效事件：治疗绿十字（目标=玩家）、受击红环（怪物->玩家）
-  healFx = [];
-  hitFx = [];
+  // 跳字事件：伤害/治疗弹跳数字；血量样本：每个单位 HP 随时间
+  dmgNums = [];
+  healNums = [];
+  hpSamples = new Map();   // guid -> [{t, cur, max}]
   unitDeathTimes = new Map();
   const t0f = fight.start || 0;
   for (const e of fight.events) {
@@ -839,13 +856,23 @@ function openFight() {
       }
       continue;
     }
+    const rt = e.t - t0f;
+    if (e.hpCur != null && e.posOwner) {
+      let arr = hpSamples.get(e.posOwner);
+      if (!arr) { arr = []; hpSamples.set(e.posOwner, arr); }
+      const prev = arr[arr.length - 1];
+      if (!prev || prev.cur !== e.hpCur || prev.max !== e.hpMax) {
+        arr.push({ t: rt, cur: e.hpCur, max: e.hpMax });
+      }
+    }
     if (!e.posValid || !e.amount) continue;
     const u = LOG.units.get(e.tgt);
-    if (!u || u.type !== "player") continue;
-    const rt = e.t - t0f;
-    if (HEAL_EVENTS.has(e.type)) healFx.push({ t: rt, x: e.x, y: e.y });
-    else if (DAMAGE_EVENTS.has(e.type) && LOG.units.get(e.src)?.type === "npc") {
-      hitFx.push({ t: rt, x: e.x, y: e.y });
+    const tgtIsPlayer = u && u.type === "player";
+    const tgtIsBoss = bossGuid != null && e.tgt === bossGuid;
+    if (HEAL_EVENTS.has(e.type) && tgtIsPlayer) {
+      healNums.push({ t: rt, x: e.x, y: e.y, a: e.amount });
+    } else if (DAMAGE_EVENTS.has(e.type) && (tgtIsPlayer || tgtIsBoss)) {
+      dmgNums.push({ t: rt, x: e.x, y: e.y, a: e.amount });
     }
   }
   // 游标从第一个位置记录时刻开始，避免打开时地图空白
@@ -1129,8 +1156,9 @@ let lastViewB = null;    // 上次绘制的视野范围
 let fsOpen = false;      // 全屏回放
 let panState = null;
 let bossGuid = null;     // 首领（敌方单位中位置点最多者）
-let healFx = [];         // 治疗特效 {t,x,y}
-let hitFx = [];          // 受击特效 {t,x,y}
+let dmgNums = [];        // 伤害跳字 {t,x,y,a}
+let healNums = [];       // 治疗跳字 {t,x,y,a}
+let hpSamples = new Map(); // guid -> [{t, cur, max}]
 let unitDeathTimes = new Map();  // guid -> {t: 死亡时刻, destroyed: 是否销毁(召唤物)}
 
 function drawReplay() {
@@ -1411,7 +1439,7 @@ function drawReplayOn(canvas, ctx, H) {
       ctx.strokeStyle = "rgba(255,255,255,0.8)";
       ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(fx, fy); ctx.stroke();
     }
-    // 名字（标签错开，避免重叠时看不清）
+    // 名字（标签错开，避免重叠时看不清）+ 玩家血条
     if (r >= 8 || isSel) {
       const off = (labelIdx % 3 - 1) * 15;
       labelIdx++;
@@ -1419,45 +1447,77 @@ function drawReplayOn(canvas, ctx, H) {
       ctx.font = "11px system-ui";
       ctx.textAlign = "center";
       ctx.fillText((u?.name || guid).slice(0, 12), px, py + r + 16 + off);
+      if (u && u.type === "player" && !dead) {
+        const ps = hpSamples.get(guid);
+        if (ps && ps.length) {
+          const hp = hpAt(ps, curTime);
+          if (hp) {
+            const pct = Math.max(0, Math.min(1, hp.cur / hp.max));
+            const bw = 30;
+            const bx = px - bw / 2, by = py + r + 22 + off;
+            ctx.fillStyle = "rgba(0,0,0,0.55)";
+            ctx.fillRect(bx - 1, by - 1, bw + 2, 5);
+            ctx.fillStyle = pct > 0.5 ? "#4ade80" : (pct > 0.25 ? "#facc15" : "#ef4444");
+            ctx.fillRect(bx, by, bw * pct, 3);
+          }
+        }
+      }
     }
   }
 
-  // 治疗特效：绿色十字（被奶目标上方，随年龄淡出）
-  for (const e of healFx) {
-    if (e.t > curTime || curTime - e.t > 1.0) continue;
-    const [px, py] = toPx(e.x, e.y);
-    const age = (curTime - e.t) / 1.0;
-    const a = 1 - age;
-    const sz = 9 + age * 7;
-    ctx.save();
-    ctx.globalAlpha = a * 0.9;
-    ctx.shadowColor = "#39e75f";
-    ctx.shadowBlur = 8;
-    ctx.fillStyle = "#39e75f";
-    ctx.fillRect(px - sz / 2, py - 1.5, sz, 3);
-    ctx.fillRect(px - 1.5, py - sz / 2, 3, sz);
-    ctx.restore();
-    ctx.globalAlpha = 1;
+  // 伤害/治疗跳字：目标附近弹跳上升的数字（新的画在上层）
+  const nums = [];
+  for (const e of dmgNums) {
+    const age = curTime - e.t;
+    if (age < 0 || age > 1.2) continue;
+    nums.push({ e, age, heal: false });
   }
-  // 受击特效：红色扩散环 + 中心闪点
-  for (const e of hitFx) {
-    if (e.t > curTime || curTime - e.t > 0.6) continue;
+  for (const e of healNums) {
+    const age = curTime - e.t;
+    if (age < 0 || age > 1.2) continue;
+    nums.push({ e, age, heal: true });
+  }
+  nums.sort((a, b) => b.age - a.age);
+  if (nums.length > 40) nums.length = 40;
+  for (const { e, age, heal } of nums) {
     const [px, py] = toPx(e.x, e.y);
-    const age = (curTime - e.t) / 0.6;
+    const a = 1 - age / 1.2;
+    const rise = 20 * (age / 1.2);
     ctx.save();
-    ctx.globalAlpha = (1 - age) * 0.85;
-    ctx.strokeStyle = "#ff5a4e";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(px, py, 4 + age * 16, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.globalAlpha = (1 - age) * 0.6;
-    ctx.fillStyle = "#ff5a4e";
-    ctx.beginPath();
-    ctx.arc(px, py, 3, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.globalAlpha = Math.max(0, a);
+    ctx.font = "bold " + (heal ? 12 : 13) + "px system-ui";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = heal ? "#3ddc66" : "#ff6b5e";
+    ctx.fillText((heal ? "+" : "-") + e.a, px, py - 10 - rise);
     ctx.restore();
-    ctx.globalAlpha = 1;
+  }
+
+  // 首领血条（顶部居中）
+  if (bossGuid) {
+    const bs = hpSamples.get(bossGuid);
+    if (bs && bs.length) {
+      const hp = hpAt(bs, curTime);
+      if (hp) {
+        const bw = Math.min(360, W - 60);
+        const bx = (W - bw) / 2, by = 14;
+        const pct = Math.max(0, Math.min(1, hp.cur / hp.max));
+        const bossName = (LOG.units.get(bossGuid)?.name || "首领").slice(0, 14);
+        ctx.fillStyle = "rgba(0,0,0,0.6)";
+        ctx.fillRect(bx - 2, by - 2, bw + 4, 20);
+        ctx.fillStyle = "#e5484d";
+        ctx.fillRect(bx, by, bw * pct, 16);
+        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx, by, bw, 16);
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 11px system-ui";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(bossName + "  " + Math.round(pct * 100) + "%", W / 2, by + 8);
+        ctx.textBaseline = "alphabetic";
+      }
+    }
   }
 
   // 阶段提示
