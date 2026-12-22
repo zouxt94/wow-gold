@@ -360,9 +360,15 @@ function isOwnedUnit(u) {
   return false;
 }
 
-// 背景地图图：mapId -> {url}。标定参数（图像左上角世界坐标 w0x/w0y + 像素/码 s）
-// 由用户在校准模式里拖拽对齐一次后存 localStorage，无需外部数据
-const MAP_IMAGES = { 1477: { url: "maps/temple_1477.jpg" } };
+// 背景地图图：mapId -> {url}。已标定的地图带全相似变换参数
+// （s=码/像素, theta=弧度, tx/ty=世界平移），由用户标定点+日志战斗坐标拟合得出：
+// 神庙：world = s*R(θ)*img + t，五场战斗中心投影验证全部落在图内 ✓
+const MAP_IMAGES = {
+  1477: {
+    url: "maps/temple_1477.jpg",
+    s: 0.7829, theta: 1.0193, tx: -547.2, ty: -713.5,
+  },
+};
 const MAP_IMGS = {};
 Object.keys(MAP_IMAGES).forEach(id => {
   const img = new Image();
@@ -1075,6 +1081,15 @@ function drawReplayOn(canvas, ctx, H) {
     if (!Number.isFinite(minX)) { minX = 0; maxX = 1; minY = 0; maxY = 1; }
     b = { minX, maxX, minY, maxY };
   }
+  // 镜头锁定 Boss：以 Boss 当前位置为视野中心（Boss 始终在画面中央）
+  if (bossGuid) {
+    const bp = posAt(posByUnit.get(bossGuid), curTime);
+    if (bp) {
+      const bw = b.maxX - b.minX, bh = b.maxY - b.minY;
+      b = { minX: bp.x - bw / 2, maxX: bp.x + bw / 2,
+            minY: bp.y - bh / 2, maxY: bp.y + bh / 2 };
+    }
+  }
   // 平滑过渡（拖动游标大幅跳变时直接吸附）
   if (!viewBounds) {
     viewBounds = b;
@@ -1139,20 +1154,38 @@ function drawReplayOn(canvas, ctx, H) {
   let mapId = fight.mapId && MAP_IMAGES[fight.mapId] ? fight.mapId : null;
   if (!mapId && Object.keys(MAP_IMAGES).length === 1) mapId = Object.keys(MAP_IMAGES)[0];
   const mapImg = mapId ? MAP_IMGS[mapId] : null;
+  const mapCfg = mapId ? MAP_IMAGES[mapId] : null;
+  // 校准按钮仅在当前地图无内置标定时显示
+  $("#calibBtn").style.display = (mapCfg && mapCfg.s) ? "none" : "";
   if (mapImg && mapImg.complete && mapImg.naturalWidth) {
-    const cal = mapCalib[mapId];
-    const c = (cal && cal.s > 0) ? cal : mapFitCal(mapId, b);
-    const W = mapImg.naturalWidth / c.s, H = mapImg.naturalHeight / c.s;
-    const [px0, py0] = toPx(c.w0x, c.w0y);
-    const [px1, py1] = toPx(c.w0x + W, c.w0y - H);
-    ctx.globalAlpha = (cal && cal.s > 0) ? 0.9 : 0.32;
-    ctx.drawImage(mapImg, px0, py0, px1 - px0, py1 - py0);
-    ctx.globalAlpha = 1;
-    if (!(cal && cal.s > 0)) {
-      ctx.fillStyle = "rgba(255,255,255,0.75)";
-      ctx.font = "12px system-ui";
-      ctx.textAlign = "left";
-      ctx.fillText(calibMode ? "校准中：拖拽移动背景 · 滚轮缩放 · 双击找回" : "背景未标定：点「校准背景」拖拽对齐", 12, H - 8);
+    if (mapCfg && mapCfg.s) {
+      // 内置标定（含旋转）：图像空间 -> 世界 -> 屏幕
+      const st = Math.sin(mapCfg.theta), ct = Math.cos(mapCfg.theta);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      ctx.save();
+      ctx.setTransform(
+        dpr * scale * mapCfg.s * ct, dpr * scale * mapCfg.s * st,
+        -dpr * scale * mapCfg.s * st, dpr * scale * mapCfg.s * ct,
+        dpr * (ox + scale * mapCfg.tx), dpr * (oy + scale * mapCfg.ty));
+      ctx.globalAlpha = 0.9;
+      ctx.drawImage(mapImg, 0, 0);
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    } else {
+      const cal = mapCalib[mapId];
+      const c = (cal && cal.s > 0) ? cal : mapFitCal(mapId, b);
+      const W = mapImg.naturalWidth / c.s, H = mapImg.naturalHeight / c.s;
+      const [px0, py0] = toPx(c.w0x, c.w0y);
+      const [px1, py1] = toPx(c.w0x + W, c.w0y - H);
+      ctx.globalAlpha = (cal && cal.s > 0) ? 0.9 : 0.32;
+      ctx.drawImage(mapImg, px0, py0, px1 - px0, py1 - py0);
+      ctx.globalAlpha = 1;
+      if (!(cal && cal.s > 0)) {
+        ctx.fillStyle = "rgba(255,255,255,0.75)";
+        ctx.font = "12px system-ui";
+        ctx.textAlign = "left";
+        ctx.fillText(calibMode ? "校准中：拖拽移动背景 · 滚轮缩放 · 双击找回" : "背景未标定：点「校准背景」拖拽对齐", 12, H - 8);
+      }
     }
   }
 
