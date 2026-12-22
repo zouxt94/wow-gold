@@ -505,6 +505,7 @@ function parseLogText(text, onProgress) {
   const data = new LogData();
   const lines = text.split(/\r?\n/);
   let curFight = null;
+  let lastFight = null;   // 收尾窗口：ENCOUNTER_END 后 5 秒内事件仍归入该战斗
   const total = lines.length;
   for (let i = 0; i < total; i++) {
     if (i % 20000 === 0 && onProgress) onProgress(i / total);
@@ -537,11 +538,14 @@ function parseLogText(text, onProgress) {
         curFight.end = t;
         curFight.success = num(f[5]) === 1;
         data.fights.push(curFight);
+        lastFight = curFight;
+        lastFight.tailUntil = t + 5;   // 收尾事件（如 UNIT_DIED 晚于 END）再收 5 秒
         curFight = null;
       }
       continue;
     }
-    const store = curFight ? curFight.events : null;
+    const store = curFight ? curFight.events
+      : (lastFight && t <= lastFight.tailUntil ? lastFight.events : null);
 
     if (ev === "COMBATANT_INFO") {
       // v22 版 COMBATANT_INFO 第二字段不是名字，名字来自其他事件，这里只登记单位
@@ -616,8 +620,9 @@ function parseLogText(text, onProgress) {
     }
     // 短格式 / 特殊事件
     if (ev === "UNIT_DIED" || ev === "UNIT_DESTROYED") {
-      const u = data.ensureUnit(f[1], f[2]);
-      if (store) store.push({ t, type: ev, src: u ? u.guid : f[1], tgt: null,
+      // v22 格式：UNIT_DIED,击杀者GUID,击杀者名,旗标,旗标,死者GUID,死者名,...
+      const u = data.ensureUnit(f[5], f[6]);
+      if (store) store.push({ t, type: ev, src: u ? u.guid : f[5], tgt: null,
                               spell: null, spellName: null, amount: null,
                               x: null, y: null, facing: null, posValid: false });
       continue;
@@ -829,7 +834,9 @@ function openFight() {
   const t0f = fight.start || 0;
   for (const e of fight.events) {
     if (e.type === "UNIT_DIED" || e.type === "UNIT_DESTROYED") {
-      if (!unitDeathTimes.has(e.src)) unitDeathTimes.set(e.src, e.t - t0f);
+      if (!unitDeathTimes.has(e.src)) {
+        unitDeathTimes.set(e.src, { t: e.t - t0f, destroyed: e.type === "UNIT_DESTROYED" });
+      }
       continue;
     }
     if (!e.posValid || !e.amount) continue;
@@ -1124,7 +1131,7 @@ let panState = null;
 let bossGuid = null;     // 首领（敌方单位中位置点最多者）
 let healFx = [];         // 治疗特效 {t,x,y}
 let hitFx = [];          // 受击特效 {t,x,y}
-let unitDeathTimes = new Map();  // guid -> 死亡时刻（战斗相对时间）
+let unitDeathTimes = new Map();  // guid -> {t: 死亡时刻, destroyed: 是否销毁(召唤物)}
 
 function drawReplay() {
   const h1 = Math.max(200, Math.round(rpCanvas.parentElement.clientHeight));
@@ -1288,7 +1295,8 @@ function drawReplayOn(canvas, ctx, H) {
     const isEnemy = enemyGuids.has(guid);
     const isSel = guid === selectedGuid;
     const isBoss = guid === bossGuid;
-    const dTime = unitDeathTimes.get(guid);
+    const d = unitDeathTimes.get(guid);
+    const dTime = d ? d.t : null;
     ctx.strokeStyle = isSel ? "rgba(51,140,237,0.75)"
       : isBoss ? "rgba(236,70,71,0.65)"
       : isEnemy ? "rgba(236,70,71,0.28)" : "rgba(231,102,36,0.25)";
@@ -1325,8 +1333,9 @@ function drawReplayOn(canvas, ctx, H) {
     const isEnemy = enemyGuids.has(guid);
     const isSel = guid === selectedGuid;
     const isBoss = guid === bossGuid;
-    const dTime = unitDeathTimes.get(guid);
-    const dead = type === "player" && dTime != null && dTime <= curTime;
+    const d = unitDeathTimes.get(guid);
+    const dead = d && d.t <= curTime;
+    if (dead && d.destroyed) continue;   // 召唤物销毁后不再显示
     const [px, py] = toPx(p.x, p.y);
     let r = type === "npc" ? 9 : type === "pet" ? 5 : 10;   // 玩家基础 10px
     if (isBoss) r = 12;
@@ -1345,6 +1354,17 @@ function drawReplayOn(canvas, ctx, H) {
     ctx.lineWidth = isSel ? 2 : 1;
     ctx.stroke();
     ctx.lineWidth = 1;
+    // 死亡标记：小叉（所有死亡单位）
+    if (dead && type !== "pet") {
+      ctx.strokeStyle = "#c0392b";
+      ctx.lineWidth = 2.5;
+      const s2 = r > 10 ? 7 : 5;
+      ctx.beginPath();
+      ctx.moveTo(px - s2, py - s2); ctx.lineTo(px + s2, py + s2);
+      ctx.moveTo(px + s2, py - s2); ctx.lineTo(px - s2, py + s2);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
     // 玩家职业图标（大号头像；死亡时变灰）
     if (type === "player" && !isSel) {
       const ci = CLASS_INFO[u.class];
