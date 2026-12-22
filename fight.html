@@ -117,7 +117,7 @@ select.dd {
 }
 canvas { display: block; width: 100%; }
 .tl-wrap { position: relative; }
-.replay-wrap { position: relative; background: #101318; border-radius: 10px; overflow: hidden; }
+.replay-wrap { position: relative; background: #101318; border-radius: 10px; overflow: hidden; height: 52vh; min-height: 360px; }
 .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); margin-top: 8px; }
 .legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
 .time-readout { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); }
@@ -171,55 +171,55 @@ canvas { display: block; width: 100%; }
   </div>
 
   <div id="analysisWrap" hidden>
-    <div class="sect">统计面板</div>
+    <div class="sect">站位回放 <span class="hint">（拖拽平移 · 滚轮缩放 · 点击=跳时间）</span></div>
+    <div class="card">
+      <div class="toolbar" style="margin-bottom:8px">
+        <button class="icon-btn" id="playBtn">▶ 播放</button>
+        <select class="dd" id="speedSel">
+          <option value="0.5">0.5x</option>
+          <option value="1" selected>1x</option>
+          <option value="2">2x</option>
+          <option value="4">4x</option>
+        </select>
+        <span class="time-readout" id="timeReadout">00:00</span>
+        <button class="icon-btn" id="phaseBtn">标记分段</button>
+        <button class="icon-btn" id="viewResetBtn">重置视野</button>
+        <button class="icon-btn fs-btn" id="fsOpenBtn" title="全屏大窗口回放">⛶ 全屏回放</button>
+        <span class="hint" id="zoomHint"></span>
+        <span class="legend" style="margin:0">
+          <span><span class="dot" style="background:#e76624"></span>玩家（职业色）</span>
+          <span><span class="dot" style="background:#ec4647"></span>首领/怪物</span>
+          <span><span class="dot" style="background:#9c9c9c"></span>宠物/图腾</span>
+        </span>
+      </div>
+      <div class="replay-wrap">
+        <canvas id="rpCanvas" data-h="0"></canvas>
+      </div>
+    </div>
+
+    <div class="sect">时间轴 <span class="hint">（拖动游标 · 点"标记分段"划阶段）</span></div>
+    <div class="card tl-wrap">
+      <canvas id="tlCanvas" data-h="160"></canvas>
+    </div>
+
+    <div class="sect">战斗数据 <span class="hint">（点击玩家行 → 回放中高亮其移动路线）</span></div>
     <div class="card" style="padding:8px 12px">
       <div id="statsTable"></div>
     </div>
 
     <div class="cols">
       <div>
-        <div class="sect">时间轴 <span class="hint">（拖动游标 · 滚轮缩放 · 点"标记分段"划阶段）</span></div>
-        <div class="card tl-wrap">
-          <canvas id="tlCanvas" data-h="220"></canvas>
-        </div>
+        <div class="sect">技能构成 <span class="hint">（点上方玩家查看）</span></div>
+        <div class="card"><div id="spellList" class="spell-list"><span class="hint">在战斗数据表格点击一名玩家</span></div></div>
       </div>
       <div>
-        <div class="sect">站位回放</div>
-        <div class="card">
-          <div class="toolbar" style="margin-bottom:8px">
-            <button class="icon-btn" id="playBtn">▶ 播放</button>
-            <select class="dd" id="speedSel">
-              <option value="0.5">0.5x</option>
-              <option value="1" selected>1x</option>
-              <option value="2">2x</option>
-              <option value="4">4x</option>
-            </select>
-            <span class="time-readout" id="timeReadout">00:00</span>
-            <button class="icon-btn" id="phaseBtn">标记分段</button>
-            <button class="icon-btn" id="viewResetBtn">重置视野</button>
-            <button class="icon-btn fs-btn" id="fsOpenBtn" title="全屏大窗口回放">⛶ 全屏回放</button>
-            <span class="hint" id="zoomHint"></span>
-          </div>
-          <div class="replay-wrap">
-            <canvas id="rpCanvas" data-h="480"></canvas>
-          </div>
-          <div class="legend">
-            <span><span class="dot" style="background:#e76624"></span>玩家</span>
-            <span><span class="dot" style="background:#ec4647"></span>首领/怪物</span>
-            <span><span class="dot" style="background:#9c9c9c"></span>宠物/召唤物</span>
-          </div>
-        </div>
+        <div class="sect">死亡回顾</div>
+        <div class="card"><div id="deathList" class="death-list"><span class="hint">本场无死亡记录</span></div></div>
       </div>
     </div>
 
-    <div class="sect">战斗分段 <span class="hint">（手动标记，点站位回放里的"标记分段"在当前位置切分）</span></div>
+    <div class="sect">战斗分段 <span class="hint">（手动标记，点回放里的"标记分段"在当前位置切分）</span></div>
     <div class="card"><div id="phaseList"><span class="hint">暂无分段标记</span></div></div>
-
-    <div class="sect">死亡回顾</div>
-    <div class="card"><div id="deathList" class="death-list"><span class="hint">本场无死亡记录</span></div></div>
-
-    <div class="sect">技能构成 <span class="hint">（点统计面板中的玩家查看）</span></div>
-    <div class="card"><div id="spellList" class="spell-list"><span class="hint">在统计面板点击一名玩家</span></div></div>
   </div>
 
   <footer style="margin-top:20px;color:var(--text-secondary);font-size:13px">
@@ -305,6 +305,36 @@ const BOSS_NAMES = {
   3584: "伊兰尼库斯的阴影", 3586: "摩弗拉斯", 3587: "德拉维萨",
   3588: "哈卡的化身", 3589: "预言者迦玛兰",
 };
+
+// 职业识别：标志性技能/增益的法术ID -> 职业（经典服ID + 本服日志实测ID）
+const CLASS_SPELLS = {
+  6673: "战士", 469: "战士",
+  1459: "法师",
+  21562: "牧师", 139: "牧师", 17: "牧师",
+  1126: "德鲁伊", 467: "德鲁伊", 5185: "德鲁伊", 9858: "德鲁伊", 1328622: "德鲁伊",
+  13165: "猎人", 13163: "猎人", 5118: "猎人", 1130: "猎人",
+  1454: "术士", 31818: "术士", 11689: "术士", 706: "术士",
+  8071: "萨满", 3599: "萨满", 8512: "萨满", 5394: "萨满",
+  19740: "圣骑士", 465: "圣骑士", 20217: "圣骑士",
+  8679: "盗贼", 5171: "盗贼",
+};
+const CLASS_INFO = {
+  "战士": { c: "#C79C6E", t: "战" }, "圣骑士": { c: "#F58CBA", t: "骑" },
+  "猎人": { c: "#ABD473", t: "猎" }, "盗贼": { c: "#FFF569", t: "贼" },
+  "牧师": { c: "#F0F0F0", t: "牧" }, "萨满": { c: "#0070DE", t: "萨" },
+  "法师": { c: "#40C7EB", t: "法" }, "术士": { c: "#8787ED", t: "术" },
+  "德鲁伊": { c: "#FF7D0A", t: "德" },
+};
+// 玩家拥有的召唤物（宠物/图腾等）：按 GUID 类型或名字识别
+function isOwnedUnit(u) {
+  if (!u) return false;
+  if (u.type === "pet") return true;
+  if (u.type === "npc" && /图腾|水元素|幽灵狼|树皮/.test(u.name || "")) return true;
+  return false;
+}
+
+// 背景地图图（zoneId -> {url, x0,y0,x1,y1}），需用户提供游戏内地图截图后配置
+const MAP_IMAGES = {};
 
 function parseTimestamp(ts) {
   // MM/DD/YYYY HH:MM:SS.mmmm
@@ -424,8 +454,18 @@ function parseLogText(text, onProgress) {
       const amountI = spellBased ? 31 : 28;
       const src = data.ensureUnit(f[1], f[2]);
       const tgt = data.ensureUnit(f[5], f[6]);
+      // 职业识别：玩家施放标志性技能
+      if (src && src.type === "player" && !src.class) {
+        const cls = CLASS_SPELLS[f[9]];
+        if (cls) src.class = cls;
+      }
       const x = num(f[xI]), y = num(f[xI + 1]);
       const facing = num(f[xI + 3]);
+      // 记录 uiMapID（背景地图用）
+      if (curFight && !curFight.mapId) {
+        const mId = num(f[spellBased ? 28 : 25]);
+        if (mId && mId > 0) curFight.mapId = mId;
+      }
       let amount = null;
       if (DAMAGE_EVENTS.has(ev) || HEAL_EVENTS.has(ev) || ev === "SPELL_ENERGIZE" ||
           ev === "SPELL_PERIODIC_ENERGIZE") {
@@ -450,12 +490,16 @@ function parseLogText(text, onProgress) {
       continue;
     }
     if (ev === "SPELL_CAST_START") {
+      const u = data.units.get(f[1]);
+      if (u && u.type === "player" && !u.class && CLASS_SPELLS[f[9]]) u.class = CLASS_SPELLS[f[9]];
       if (store) store.push({ t, type: ev, src: f[1], tgt: f[5], spell: f[9],
                               spellName: f[10], amount: null, x: null, y: null,
                               facing: null, posValid: false });
       continue;
     }
     if (ev.startsWith("SPELL_AURA_")) {
+      const u = data.units.get(f[1]);
+      if (u && u.type === "player" && !u.class && CLASS_SPELLS[f[9]]) u.class = CLASS_SPELLS[f[9]];
       if (store) store.push({ t, type: ev, src: f[1], tgt: f[5], spell: f[9],
                               spellName: f[10], amount: null, x: null, y: null,
                               facing: null, posValid: false });
@@ -549,17 +593,19 @@ function buildPositions(data, fight) {
   for (const e of fight.events) {
     if (!e.posValid) continue;
     const rt = e.t - t0;
+    const uSrc = data.units.get(e.src);
+    const uTgt = data.units.get(e.tgt);
     if (e.src) {
       if (!map.has(e.src)) map.set(e.src, []);
       map.get(e.src).push({ t: rt, x: e.x, y: e.y, f: e.facing });
-      if (data.units.get(e.src)?.type === "npc" && e.type !== "SPELL_HEAL") enemies.add(e.src);
-      if (data.units.get(e.src)?.type === "player") players.add(e.src);
+      if (uSrc?.type === "npc" && !isOwnedUnit(uSrc)) enemies.add(e.src);
+      if (uSrc?.type === "player") players.add(e.src);
     }
     if (e.tgt) {
       if (!map.has(e.tgt)) map.set(e.tgt, []);
       map.get(e.tgt).push({ t: rt, x: e.x, y: e.y, f: e.facing });
-      if (data.units.get(e.tgt)?.type === "npc") enemies.add(e.tgt);
-      if (data.units.get(e.tgt)?.type === "player") players.add(e.tgt);
+      if (uTgt?.type === "npc" && !isOwnedUnit(uTgt)) enemies.add(e.tgt);
+      if (uTgt?.type === "player") players.add(e.tgt);
     }
   }
   for (const arr of map.values()) arr.sort((a, b) => a.t - b.t);
@@ -636,6 +682,13 @@ function openFight() {
   const pm = buildPositions(LOG, fight);
   posByUnit = pm.map;
   enemyGuids = new Set(pm.enemies);
+  // 首领 = 敌方单位中位置记录最多的那个
+  bossGuid = null;
+  let bossMax = 0;
+  for (const g of pm.enemies) {
+    const arr = pm.map.get(g);
+    if (arr && arr.length > bossMax) { bossMax = arr.length; bossGuid = g; }
+  }
   // 游标从第一个位置记录时刻开始，避免打开时地图空白
   let firstT = Infinity;
   for (const arr of posByUnit.values()) {
@@ -661,15 +714,17 @@ function openFight() {
 function renderStats() {
   const tb = $("#statsTable");
   let html = `<table><thead><tr>
-    <th data-k="name">玩家</th><th data-k="type">类型</th>
+    <th data-k="name">玩家</th><th>职业</th><th data-k="type">类型</th>
     <th class="num" data-k="damage">总伤害</th><th class="num" data-k="dps">DPS</th>
     <th class="num" data-k="heal">总治疗</th><th class="num" data-k="hps">HPS</th>
     <th class="num" data-k="taken">承伤</th><th class="num" data-k="deaths">死亡</th>
     <th class="num" data-k="active">活跃</th></tr></thead><tbody>`;
   for (const r of stats.rows) {
     if (r.type !== "player" && r.type !== "pet") continue;
+    const u = LOG.units.get(r.guid);
+    const cls = u && u.class ? u.class : (r.type === "pet" ? "宠物" : "—");
     html += `<tr class="${r.guid === selectedGuid ? "selrow" : ""}" data-g="${r.guid}">
-      <td>${r.name}</td><td>${r.type === "pet" ? "宠物" : "玩家"}</td>
+      <td>${r.name}</td><td>${cls}</td><td>${r.type === "pet" ? "宠物" : "玩家"}</td>
       <td class="num">${fmtNum(r.damage)}</td><td class="num">${fmtNum(r.dps)}</td>
       <td class="num">${fmtNum(r.heal)}</td><td class="num">${fmtNum(r.hps)}</td>
       <td class="num">${fmtNum(r.taken)}</td><td class="num">${r.deaths}</td>
@@ -913,9 +968,11 @@ let viewOffset = { x: 0, y: 0 };  // 拖拽平移（码）
 let lastViewScale = 1;   // 上次绘制的 像素/码
 let fsOpen = false;      // 全屏回放
 let panState = null;
+let bossGuid = null;     // 首领（敌方单位中位置点最多者）
 
 function drawReplay() {
-  drawReplayOn(rpCanvas, rpCtx, 480);
+  const h1 = Math.max(200, Math.round(rpCanvas.parentElement.clientHeight));
+  drawReplayOn(rpCanvas, rpCtx, h1);
   if (fsOpen) {
     const h = Math.max(200, Math.round(fsCanvas.parentElement.clientHeight));
     drawReplayOn(fsCanvas, fsCtx, h);
@@ -1018,14 +1075,28 @@ function drawReplayOn(canvas, ctx, H) {
     ctx.fillText("25码", x1 + 16, y0 + 20);
   }
 
-  // 全员轨迹（窗口内最近50个点）
+  // 背景地图图（若已配置）
+  const fight = LOG.fights[curFightIdx];
+  const mapCfg = fight.mapId ? MAP_IMAGES[fight.mapId] : null;
+  if (mapCfg && mapCfg.img && mapCfg.x0 != null) {
+    const [ix0, iy0] = toPx(mapCfg.x0, mapCfg.y0);
+    const [ix1, iy1] = toPx(mapCfg.x1, mapCfg.y1);
+    ctx.globalAlpha = 0.9;
+    ctx.drawImage(mapCfg.img, ix0, iy0, ix1 - ix0, iy1 - iy0);
+    ctx.globalAlpha = 1;
+  }
+
+  // 全员轨迹（窗口内最近50个点；首领加粗）
   for (const [guid, arr] of posByUnit) {
     if (!arr.length) continue;
     const u = LOG.units.get(guid);
     const isEnemy = enemyGuids.has(guid);
     const isSel = guid === selectedGuid;
-    ctx.strokeStyle = isSel ? "rgba(51,140,237,0.55)"
+    const isBoss = guid === bossGuid;
+    ctx.strokeStyle = isSel ? "rgba(51,140,237,0.75)"
+      : isBoss ? "rgba(236,70,71,0.65)"
       : isEnemy ? "rgba(236,70,71,0.28)" : "rgba(231,102,36,0.25)";
+    ctx.lineWidth = isBoss ? 3.5 : isSel ? 3 : 1.5;
     ctx.beginPath();
     let started = false, count = 0;
     for (let i = arr.length - 1; i >= 0 && count < 50; i--) {
@@ -1037,6 +1108,7 @@ function drawReplayOn(canvas, ctx, H) {
       count++;
     }
     if (count > 1) ctx.stroke();
+    ctx.lineWidth = 1;
   }
 
   // 单位圆点
@@ -1046,19 +1118,39 @@ function drawReplayOn(canvas, ctx, H) {
     if (!p) continue;
     const u = LOG.units.get(guid);
     const type = u?.type || "unknown";
+    const owned = isOwnedUnit(u);
     const isEnemy = enemyGuids.has(guid);
     const isSel = guid === selectedGuid;
+    const isBoss = guid === bossGuid;
     const [px, py] = toPx(p.x, p.y);
     let r = type === "npc" ? 9 : type === "pet" ? 5 : 8;
+    if (isBoss) r = 12;
     if (isSel) r += 3;
     ctx.beginPath();
     ctx.arc(px, py, r, 0, Math.PI * 2);
-    if (isEnemy) ctx.fillStyle = "#ec4647";
-    else if (type === "player") ctx.fillStyle = isSel ? "#338ced" : "#e76624";
-    else ctx.fillStyle = "#9c9c9c";
+    if (owned) ctx.fillStyle = "#8a8f98";                       // 宠物/图腾：灰
+    else if (isEnemy) ctx.fillStyle = "#ec4647";                // 怪物：红
+    else if (type === "player") {
+      const ci = CLASS_INFO[u.class] || { c: "#e76624" };       // 玩家：职业色
+      ctx.fillStyle = isSel ? "#338ced" : ci.c;
+    } else ctx.fillStyle = "#9c9c9c";
     ctx.fill();
-    ctx.strokeStyle = "rgba(0,0,0,0.6)";
+    ctx.strokeStyle = isSel ? "#fff" : "rgba(0,0,0,0.6)";
+    ctx.lineWidth = isSel ? 2 : 1;
     ctx.stroke();
+    ctx.lineWidth = 1;
+    // 玩家职业单字
+    if (type === "player" && !isSel) {
+      const ci = CLASS_INFO[u.class];
+      if (ci) {
+        ctx.fillStyle = ["盗贼", "牧师", "猎人"].includes(u.class) ? "#0b0b0b" : "#fff";
+        ctx.font = "bold 9px system-ui";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(ci.t, px, py + 0.5);
+        ctx.textBaseline = "alphabetic";
+      }
+    }
     // 朝向箭头
     if (p.f != null) {
       const fx = px + Math.cos(p.f) * (r + 8), fy = py + Math.sin(p.f) * (r + 8);
