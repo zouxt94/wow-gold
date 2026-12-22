@@ -105,6 +105,11 @@ td.num, th.num { font-variant-numeric: tabular-nums; }
 }
 .icon-btn:hover { border-color: var(--axis); }
 .icon-btn.on { background: var(--chip-active-bg); color: var(--chip-active-fg); font-weight: 600; }
+.fs-btn {
+  background: var(--accent); color: #fff; font-weight: 600;
+  border-color: transparent;
+}
+.fs-btn:hover { background: var(--accent); color: #fff; border-color: transparent; filter: brightness(1.1); }
 select.dd {
   appearance: none; background: var(--chip-bg); color: var(--text-primary);
   border: 1px solid var(--border); border-radius: 8px; padding: 6px 30px 6px 12px;
@@ -192,7 +197,7 @@ canvas { display: block; width: 100%; }
             <span class="time-readout" id="timeReadout">00:00</span>
             <button class="icon-btn" id="phaseBtn">标记分段</button>
             <button class="icon-btn" id="viewResetBtn">重置视野</button>
-            <button class="icon-btn" id="fsOpenBtn" title="全屏大窗口回放">⛶ 放大</button>
+            <button class="icon-btn fs-btn" id="fsOpenBtn" title="全屏大窗口回放">⛶ 全屏回放</button>
             <span class="hint" id="zoomHint"></span>
           </div>
           <div class="replay-wrap">
