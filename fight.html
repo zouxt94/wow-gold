@@ -1322,19 +1322,26 @@ function drawReplayOn(canvas, ctx, H) {
     const rx = (b.maxX - b.minX) * 0.12, ry = (b.maxY - b.minY) * 0.12;
     b.minX -= rx; b.maxX += rx; b.minY -= ry; b.maxY += ry;
   }
-  // 平滑过渡（拖动游标大幅跳变时直接吸附）
+  // 平滑过渡 + 迟滞：视野中心偏移>4码 或 尺寸变化>25% 才更新，杜绝逐帧微晃
   if (!viewBounds) {
     viewBounds = b;
   } else {
-    const jump = Math.abs((b.minX + b.maxX) / 2 - (viewBounds.minX + viewBounds.maxX) / 2) +
-                 Math.abs((b.minY + b.maxY) / 2 - (viewBounds.minY + viewBounds.maxY) / 2);
-    const k = jump > 200 ? 1 : 0.25;
-    viewBounds = {
-      minX: viewBounds.minX + (b.minX - viewBounds.minX) * k,
-      maxX: viewBounds.maxX + (b.maxX - viewBounds.maxX) * k,
-      minY: viewBounds.minY + (b.minY - viewBounds.minY) * k,
-      maxY: viewBounds.maxY + (b.maxY - viewBounds.maxY) * k,
-    };
+    const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+    const cx0 = (viewBounds.minX + viewBounds.maxX) / 2, cy0 = (viewBounds.minY + viewBounds.maxY) / 2;
+    const dc = Math.hypot(cx - cx0, cy - cy0);
+    const w0 = viewBounds.maxX - viewBounds.minX, h0 = viewBounds.maxY - viewBounds.minY;
+    const w1 = b.maxX - b.minX, h1 = b.maxY - b.minY;
+    const ds = Math.max(Math.abs(w1 - w0) / w0, Math.abs(h1 - h0) / h0);
+    if (dc > 4 || ds > 0.25) {
+      const k = dc > 200 ? 1 : 0.12;   // 大幅跳变直接吸附，否则缓慢平滑
+      viewBounds = {
+        minX: viewBounds.minX + (b.minX - viewBounds.minX) * k,
+        maxX: viewBounds.maxX + (b.maxX - viewBounds.maxX) * k,
+        minY: viewBounds.minY + (b.minY - viewBounds.minY) * k,
+        maxY: viewBounds.maxY + (b.maxY - viewBounds.maxY) * k,
+      };
+    }
+    // 否则保持当前视野不动
   }
   b = viewBounds;
   // 手动缩放（滚轮）
