@@ -275,11 +275,12 @@ const DAMAGE_EVENTS = new Set(["SPELL_DAMAGE", "RANGE_DAMAGE", "SPELL_PERIODIC_D
   "SPELL_DAMAGE_SHIELD", "SPELL_EXTRA_ATTACKS", "DAMAGE_SHIELD", "DAMAGE_SPLIT",
   "SPELL_LEECH", "SWING_DAMAGE", "SWING_DAMAGE_LANDED", "ENVIRONMENTAL_DAMAGE"]);
 const HEAL_EVENTS = new Set(["SPELL_HEAL", "SPELL_PERIODIC_HEAL"]);
-// 高级块记录的是"目标"位置的事件（伤害类：受害者HP/护甲，坐标是目标站的地方）
-// 其余事件（施法/治疗/能量/平砍SWING_DAMAGE）高级块记录的是"来源"位置
+// 高级块记录的是"目标"位置的事件（伤害/治疗类：受害者的HP/护甲，坐标是目标站的地方）
+// 其余事件（施法/能量/平砍SWING_DAMAGE）高级块记录的是"来源"位置
 const TGT_BLOCK_EVENTS = new Set(["SPELL_DAMAGE", "RANGE_DAMAGE", "SPELL_PERIODIC_DAMAGE",
   "SPELL_MISSED", "DAMAGE_SHIELD", "DAMAGE_SPLIT", "ENVIRONMENTAL_DAMAGE",
-  "SPELL_ABSORBED", "SPELL_INSTAKILL", "SWING_DAMAGE_LANDED"]);
+  "SPELL_ABSORBED", "SPELL_INSTAKILL", "SWING_DAMAGE_LANDED",
+  "SPELL_HEAL", "SPELL_PERIODIC_HEAL"]);
 
 // 乱码还原：字段文本 -> GBK字节(查表) -> UTF-8解码（整串解码，部分坏字节产生�）
 function fixFieldText(s) {
@@ -488,19 +489,14 @@ class LogData {
     return u;
   }
   finalizeClasses() {
-    // 法力负证据：见过法力条的玩家不可能是战士/猎人/盗贼
+    // 计分取最高票职业（实测技能ID权重3、能量类型2、经典ID1），阈值3
     for (const u of this.units.values()) {
       if (u.type !== "player" || u.class) continue;
-      if (u.manaSeen) {
-        u.classVotes.delete("战士");
-        u.classVotes.delete("猎人");
-        u.classVotes.delete("盗贼");
-      }
       let best = null, bestScore = 0;
       for (const [cls, score] of u.classVotes) {
         if (score > bestScore) { best = cls; bestScore = score; }
       }
-      if (best && bestScore >= 2) u.class = best;
+      if (best && bestScore >= 3) u.class = best;
     }
   }
 }
@@ -561,7 +557,7 @@ function parseLogText(text, onProgress) {
       const tgt = data.ensureUnit(f[5], f[6]);
       // 位置块自校验：不同事件类型高级块长度不同（如 CAST_SUCCESS 少一个字段），
       // 按 level∈[1,100] 且 facing∈[-7,7] 的合理性自动选择偏移
-      let pos = null;
+      let pos = null, chosenOff = 0;
       for (const off of [0, -1]) {
         const xi = baseI + off;
         if (f.length <= xi + 4) continue;
@@ -569,6 +565,7 @@ function parseLogText(text, onProgress) {
         const fc = num(f[xi + 3]);
         if (lv != null && lv >= 1 && lv <= 100 && fc != null && fc >= -7 && fc <= 7) {
           pos = { x: num(f[xi]), y: num(f[xi + 1]), facing: fc };
+          chosenOff = off;
           break;
         }
       }
@@ -585,9 +582,9 @@ function parseLogText(text, onProgress) {
             (src.classVotes.get(CLASSIC_CLASS_SPELLS[sid]) || 0) + 1);
         }
         if (!TGT_BLOCK_EVENTS.has(ev)) {
+          // 能量类型（来源块事件）：1=怒气 2=集中值 3=能量
           const pt = num(f[spellBased ? 21 : 18]);
-          if (pt === 0) src.manaSeen = true;                       // 法力=负证据
-          else if (POWER_CLASS[pt]) {
+          if (pt && POWER_CLASS[pt]) {
             src.classVotes.set(POWER_CLASS[pt],
               (src.classVotes.get(POWER_CLASS[pt]) || 0) + 2);
           }
@@ -824,6 +821,20 @@ function openFight() {
   for (const g of pm.enemies) {
     const arr = pm.map.get(g);
     if (arr && arr.length > bossMax) { bossMax = arr.length; bossGuid = g; }
+  }
+  // 特效事件：治疗绿十字（目标=玩家）、受击红环（怪物->玩家）
+  healFx = [];
+  hitFx = [];
+  const t0f = fight.start || 0;
+  for (const e of fight.events) {
+    if (!e.posValid || !e.amount) continue;
+    const u = LOG.units.get(e.tgt);
+    if (!u || u.type !== "player") continue;
+    const rt = e.t - t0f;
+    if (HEAL_EVENTS.has(e.type)) healFx.push({ t: rt, x: e.x, y: e.y });
+    else if (DAMAGE_EVENTS.has(e.type) && LOG.units.get(e.src)?.type === "npc") {
+      hitFx.push({ t: rt, x: e.x, y: e.y });
+    }
   }
   // 游标从第一个位置记录时刻开始，避免打开时地图空白
   let firstT = Infinity;
@@ -1106,6 +1117,8 @@ let lastViewB = null;    // 上次绘制的视野范围
 let fsOpen = false;      // 全屏回放
 let panState = null;
 let bossGuid = null;     // 首领（敌方单位中位置点最多者）
+let healFx = [];         // 治疗特效 {t,x,y}
+let hitFx = [];          // 受击特效 {t,x,y}
 
 function drawReplay() {
   const h1 = Math.max(200, Math.round(rpCanvas.parentElement.clientHeight));
@@ -1361,6 +1374,44 @@ function drawReplayOn(canvas, ctx, H) {
       ctx.textAlign = "center";
       ctx.fillText((u?.name || guid).slice(0, 12), px, py + r + 16 + off);
     }
+  }
+
+  // 治疗特效：绿色十字（被奶目标上方，随年龄淡出）
+  for (const e of healFx) {
+    if (e.t > curTime || curTime - e.t > 1.0) continue;
+    const [px, py] = toPx(e.x, e.y);
+    const age = (curTime - e.t) / 1.0;
+    const a = 1 - age;
+    const sz = 9 + age * 7;
+    ctx.save();
+    ctx.globalAlpha = a * 0.9;
+    ctx.shadowColor = "#39e75f";
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = "#39e75f";
+    ctx.fillRect(px - sz / 2, py - 1.5, sz, 3);
+    ctx.fillRect(px - 1.5, py - sz / 2, 3, sz);
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+  // 受击特效：红色扩散环 + 中心闪点
+  for (const e of hitFx) {
+    if (e.t > curTime || curTime - e.t > 0.6) continue;
+    const [px, py] = toPx(e.x, e.y);
+    const age = (curTime - e.t) / 0.6;
+    ctx.save();
+    ctx.globalAlpha = (1 - age) * 0.85;
+    ctx.strokeStyle = "#ff5a4e";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(px, py, 4 + age * 16, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = (1 - age) * 0.6;
+    ctx.fillStyle = "#ff5a4e";
+    ctx.beginPath();
+    ctx.arc(px, py, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha = 1;
   }
 
   // 阶段提示
