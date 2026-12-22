@@ -862,6 +862,11 @@ function openFight() {
     const arr = pm.map.get(g);
     if (arr && arr.length > bossMax) { bossMax = arr.length; bossGuid = g; }
   }
+  // 首领名字以战斗名为准（BOSS_NAMES 表干净，日志内名字可能有传输乱码）
+  if (bossGuid) {
+    const bu = LOG.units.get(bossGuid);
+    if (bu) bu.name = fight.name || bu.name;
+  }
   // 跳字事件：伤害/治疗弹跳数字；血量样本：每个单位 HP 随时间
   dmgNums = [];
   healNums = [];
@@ -1523,15 +1528,15 @@ function drawReplayOn(canvas, ctx, H) {
   for (const { e, age, heal } of nums) {
     const [px, py] = toPx(e.x, e.y);
     const a = 1 - age / 1.2;
-    const rise = 22 * (age / 1.2);
-    const big = e.crit ? 3 : 0;
+    const rise = 16 * (age / 1.2);
+    const big = e.crit ? 1 : 0;
     ctx.save();
     ctx.globalAlpha = Math.max(0, a);
-    ctx.font = "bold " + (heal ? 12 : 13) + big + "px system-ui";
+    ctx.font = "bold " + (10 + big) + "px system-ui";
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = heal ? "#3ddc66" : (e.crit ? "#ffa62e" : "#ff6b5e");
-    ctx.fillText((heal ? "+" : "-") + e.a + (e.crit ? "!" : ""), px, py - 10 - rise);
+    ctx.fillText((heal ? "+" : "-") + e.a + (e.crit ? "!" : ""), px, py - 8 - rise);
     ctx.restore();
   }
 
