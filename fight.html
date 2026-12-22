@@ -872,8 +872,11 @@ function openFight() {
   healNums = [];
   hpSamples = new Map();   // guid -> [{t, cur, max}]
   bossCasts = [];          // 首领施法 {t, name}
-  panelDmg = new Map();    // guid -> [{t, a, crit, melee, name}] 受击明细
-  panelHeal = new Map();   // guid -> [{t, a, crit, name}] 受治疗明细
+  panelDmg = new Map();    // guid -> [{t, a, crit, melee, name, srcName}] 受击明细
+  panelHeal = new Map();   // guid -> [{t, a, crit, name, srcName}] 受治疗明细
+  panelCast = new Map();   // guid -> [{t, name, tgtName}] 施法明细
+  panelDmgOut = new Map(); // guid -> [{t, tgtName, name, melee, a, crit}]
+  panelHealOut = new Map();// guid -> [{t, tgtName, name, a, crit}]
   panelTotals = new Map();
   unitDeathTimes = new Map();
   const t0f = fight.start || 0;
@@ -888,6 +891,13 @@ function openFight() {
     if (bossGuid && e.src === bossGuid && e.type === "SPELL_CAST_SUCCESS" && e.spellName) {
       bossCasts.push({ t: rt, name: e.spellName });
     }
+    // 玩家自己的动作：施法（含对谁施放）
+    if (e.type === "SPELL_CAST_SUCCESS" && e.src && LOG.units.get(e.src)?.type === "player") {
+      let arr = panelCast.get(e.src);
+      if (!arr) { arr = []; panelCast.set(e.src, arr); }
+      arr.push({ t: rt, name: e.spellName,
+                 tgtName: (LOG.units.get(e.tgt)?.name || "").slice(0, 12) });
+    }
     if (e.hpCur != null && e.posOwner) {
       let arr = hpSamples.get(e.posOwner);
       if (!arr) { arr = []; hpSamples.set(e.posOwner, arr); }
@@ -901,17 +911,34 @@ function openFight() {
     const tgtIsPlayer = u && u.type === "player";
     const tgtIsBoss = bossGuid != null && e.tgt === bossGuid;
     const srcName = (LOG.units.get(e.src)?.name || "").slice(0, 16);
-    if (HEAL_EVENTS.has(e.type) && tgtIsPlayer) {
-      healNums.push({ t: rt, x: e.x, y: e.y, a: e.amount, crit: e.crit });
-      let arr = panelHeal.get(e.tgt);
-      if (!arr) { arr = []; panelHeal.set(e.tgt, arr); }
-      arr.push({ t: rt, a: e.amount, crit: e.crit, name: e.spellName, srcName });
-    } else if (DAMAGE_EVENTS.has(e.type) && (tgtIsPlayer || tgtIsBoss)) {
-      dmgNums.push({ t: rt, x: e.x, y: e.y, a: e.amount, crit: e.crit });
+    const srcIsPlayer = LOG.units.get(e.src)?.type === "player";
+    if (HEAL_EVENTS.has(e.type)) {
+      if (tgtIsPlayer) {
+        healNums.push({ t: rt, x: e.x, y: e.y, a: e.amount, crit: e.crit });
+        let arr = panelHeal.get(e.tgt);
+        if (!arr) { arr = []; panelHeal.set(e.tgt, arr); }
+        arr.push({ t: rt, a: e.amount, crit: e.crit, name: e.spellName, srcName });
+      }
+      if (srcIsPlayer) {
+        let arr = panelHealOut.get(e.src);
+        if (!arr) { arr = []; panelHealOut.set(e.src, arr); }
+        arr.push({ t: rt, tgtName: (u?.name || "").slice(0, 12),
+                   name: e.spellName, a: e.amount, crit: e.crit });
+      }
+    } else if (DAMAGE_EVENTS.has(e.type)) {
+      if (tgtIsPlayer || tgtIsBoss) {
+        dmgNums.push({ t: rt, x: e.x, y: e.y, a: e.amount, crit: e.crit });
+      }
       if (tgtIsPlayer) {
         let arr = panelDmg.get(e.tgt);
         if (!arr) { arr = []; panelDmg.set(e.tgt, arr); }
         arr.push({ t: rt, a: e.amount, crit: e.crit, melee: e.melee, name: e.spellName, srcName });
+      }
+      if (srcIsPlayer) {
+        let arr = panelDmgOut.get(e.src);
+        if (!arr) { arr = []; panelDmgOut.set(e.src, arr); }
+        arr.push({ t: rt, tgtName: (u?.name || "").slice(0, 12),
+                   name: e.spellName, melee: e.melee, a: e.amount, crit: e.crit });
       }
     }
   }
@@ -1201,8 +1228,11 @@ let dmgNums = [];        // 伤害跳字 {t,x,y,a,crit}
 let healNums = [];       // 治疗跳字 {t,x,y,a,crit}
 let hpSamples = new Map(); // guid -> [{t, cur, max}]
 let bossCasts = [];      // 首领施法播报 {t, name}
-let panelDmg = new Map();  // guid -> [{t,a,crit,melee,name}]
-let panelHeal = new Map(); // guid -> [{t,a,crit,name}]
+let panelDmg = new Map();  // guid -> [{t,a,crit,melee,name,srcName}] 受击
+let panelHeal = new Map(); // guid -> [{t,a,crit,name,srcName}] 受治疗
+let panelCast = new Map(); // guid -> [{t,name,tgtName}] 施法
+let panelDmgOut = new Map(); // guid -> [{t,tgtName,name,melee,a,crit}] 造成的伤害
+let panelHealOut = new Map(); // guid -> [{t,tgtName,name,a,crit}] 给予的治疗
 let panelTotals = new Map(); // guid -> {dt,ht,dc,hc} 汇总缓存
 let unitDeathTimes = new Map();  // guid -> {t: 死亡时刻, destroyed: 是否销毁(召唤物)}
 
@@ -1597,22 +1627,45 @@ function drawReplayOn(canvas, ctx, H) {
   if (selectedGuid) {
     const su = LOG.units.get(selectedGuid);
     if (su) {
-      const dmgArr = panelDmg.get(selectedGuid) || [];
-      const healArr = panelHeal.get(selectedGuid) || [];
-      // 合并该玩家的受击+受治疗事件，取当前时刻之前最近的 6 条（新的在上）
+      // 合并五路事件：受击/受治疗/施法/造成伤害/给予治疗（该玩家视角）
       const feed = [];
-      for (const d of dmgArr) {
-        if (d.t <= curTime) feed.push({ t: d.t, kind: "dmg", src: d.srcName, spell: d.name,
+      for (const d of (panelDmg.get(selectedGuid) || [])) {
+        if (d.t <= curTime) feed.push({ t: d.t, kind: "dmgIn", src: d.srcName, spell: d.name,
                                         melee: d.melee, a: d.a, crit: d.crit });
       }
-      for (const h of healArr) {
-        if (h.t <= curTime) feed.push({ t: h.t, kind: "heal", src: h.srcName, spell: h.name,
+      for (const h of (panelHeal.get(selectedGuid) || [])) {
+        if (h.t <= curTime) feed.push({ t: h.t, kind: "healIn", src: h.srcName, spell: h.name,
                                         melee: false, a: h.a, crit: h.crit });
       }
-      feed.sort((x, y) => y.t - x.t);
-      const MAXN = 6;
-      const list = feed.slice(0, MAXN);
-      const pw = 292, lineH = 30, ph = 60 + lineH * MAXN;
+      for (const c of (panelCast.get(selectedGuid) || [])) {
+        if (c.t <= curTime) feed.push({ t: c.t, kind: "cast", tgt: c.tgtName, spell: c.name,
+                                        a: 0, crit: false });
+      }
+      for (const d of (panelDmgOut.get(selectedGuid) || [])) {
+        if (d.t <= curTime) feed.push({ t: d.t, kind: "dmgOut", tgt: d.tgtName, spell: d.name,
+                                        melee: d.melee, a: d.a, crit: d.crit });
+      }
+      for (const h of (panelHealOut.get(selectedGuid) || [])) {
+        if (h.t <= curTime) feed.push({ t: h.t, kind: "healOut", tgt: h.tgtName, spell: h.name,
+                                        melee: false, a: h.a, crit: h.crit });
+      }
+      feed.sort((x, y) => x.t - y.t);
+      // 施法去重：同一法术在 1.5 秒内已有伤害/治疗事件跟随的施法条目省略
+      const skip = new Set();
+      for (let i = 0; i < feed.length; i++) {
+        if (feed[i].kind !== "cast") continue;
+        for (let j = i + 1; j < feed.length && feed[j].t - feed[i].t <= 1.5; j++) {
+          if ((feed[j].kind === "dmgOut" || feed[j].kind === "healOut" ||
+               feed[j].kind === "dmgIn" || feed[j].kind === "healIn") &&
+              feed[j].spell === feed[i].spell) {
+            skip.add(i);
+            break;
+          }
+        }
+      }
+      const list = feed.filter((_, i) => !skip.has(i)).slice(-8);
+      const lineH = 30, pw = 292;
+      const ph = 60 + lineH * list.length;
       const px = W - pw - 12, py2 = 100;
       ctx.save();
       ctx.fillStyle = "rgba(13,17,23,0.72)";
@@ -1631,31 +1684,41 @@ function drawReplayOn(canvas, ctx, H) {
       if (!list.length) {
         ctx.fillStyle = "#7d8794";
         ctx.font = "12px system-ui";
-        ctx.fillText("暂无受击/治疗记录", px + 14, py2 + 56);
+        ctx.fillText("暂无战斗记录", px + 14, py2 + 56);
       }
       let yy = py2 + 54;
       for (const e of list) {
-        const sName = e.src ? (e.src.slice(0, 9) + (e.src.length > 9 ? "…" : "")) : "?";
+        // 第一行：时间 + 来源/目标
+        let head;
+        if (e.kind === "dmgIn" || e.kind === "healIn") {
+          head = (e.src || "?").slice(0, 12);
+        } else {
+          head = "我 → " + (e.tgt || "?").slice(0, 8);
+        }
         ctx.fillStyle = "#7d8794";
         ctx.font = "11px system-ui";
-        ctx.fillText(fmtTime(e.t) + "  " + sName, px + 14, yy + 8);
-        let rest = "";
-        if (e.kind === "heal") rest = (e.melee ? "普通" : "「" + (e.spell || "?").slice(0, 8) + "」") + " 恢复";
-        else rest = (e.melee ? "普通攻击" : "「" + (e.spell || "?").slice(0, 8) + "」") + " 造成";
-        const amtTxt = (e.kind === "heal" ? "+" : "-") + e.a.toLocaleString();
-        const critTxt = e.crit ? " 暴击" : "";
+        ctx.fillText(fmtTime(e.t) + "  " + head, px + 14, yy + 8);
+        // 第二行：动作 + 数值
+        let rest;
+        if (e.kind === "cast") rest = "施放「" + (e.spell || "?").slice(0, 9) + "」";
+        else rest = (e.melee ? "普通攻击" : "「" + (e.spell || "?").slice(0, 8) + "」") +
+                    (e.kind === "dmgIn" || e.kind === "dmgOut" ? " 造成" : " 恢复");
         ctx.fillStyle = "#c9d2de";
         ctx.font = "11px system-ui";
         const restW = ctx.measureText(rest).width;
         ctx.fillText(rest, px + 14, yy + 24);
-        ctx.fillStyle = e.kind === "heal" ? "#7ee2a0" : "#ff8f84";
-        ctx.font = "bold 12px system-ui";
-        ctx.fillText(amtTxt, px + 14 + restW + 4, yy + 24);
-        if (e.crit) {
-          const amtW = ctx.measureText(amtTxt).width;
-          ctx.fillStyle = "#ffa62e";
-          ctx.font = "bold 11px system-ui";
-          ctx.fillText("暴击", px + 14 + restW + 4 + amtW + 4, yy + 24);
+        if (e.kind !== "cast") {
+          const isHeal = e.kind === "healIn" || e.kind === "healOut";
+          const amtTxt = (isHeal ? "+" : "-") + e.a.toLocaleString();
+          ctx.fillStyle = isHeal ? "#7ee2a0" : "#ff8f84";
+          ctx.font = "bold 12px system-ui";
+          ctx.fillText(amtTxt, px + 14 + restW + 4, yy + 24);
+          if (e.crit) {
+            const amtW = ctx.measureText(amtTxt).width;
+            ctx.fillStyle = "#ffa62e";
+            ctx.font = "bold 11px system-ui";
+            ctx.fillText("暴击", px + 14 + restW + 4 + amtW + 4, yy + 24);
+          }
         }
         yy += lineH;
       }
@@ -1686,6 +1749,16 @@ $("#playBtn").onclick = () => {
   $("#fsPlayBtn").textContent = $("#playBtn").textContent;
   if (playing) { lastFrame = performance.now(); requestAnimationFrame(tick); }
 };
+// 空格键：暂停/继续
+window.addEventListener("keydown", (e) => {
+  if (e.code !== "Space") return;
+  const t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" ||
+            t.tagName === "BUTTON")) return;
+  if (!LOG || !LOG.fights.length) return;
+  e.preventDefault();
+  $("#playBtn").click();
+});
 $("#speedSel").onchange = (e) => { speed = parseFloat(e.target.value); };
 function tick(ts) {
   if (!playing) return;
@@ -1749,7 +1822,9 @@ function setupReplayPointer(canvas) {
   });
   canvas.addEventListener("pointerup", (e) => {
     if (!panState || e.pointerId !== panState.id) return;
-    if (!panState.moved) {
+    const wasMoved = panState.moved;
+    panState = null;   // 必须先复位，否则鼠标松开后移动仍会拖动视角
+    if (!wasMoved) {
       const rect = canvas.getBoundingClientRect();
       // 先检测是否点中了某个单位头像
       const hit = hitTestUnit(e.clientX - rect.left, e.clientY - rect.top);
@@ -1762,7 +1837,6 @@ function setupReplayPointer(canvas) {
       curTime = ratio * curDur;
       updateReadout(); drawTimeline(); drawReplay();
     }
-    panState = null;
   });
   canvas.addEventListener("dblclick", () => {
     // 校准模式双击：背景找回（重新适配当前视野）
