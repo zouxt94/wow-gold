@@ -501,17 +501,19 @@ let enemyGuids = new Set();
 function buildPositions(data, fight) {
   const map = new Map();
   const players = new Set(), enemies = new Set();
+  const t0 = fight.start || 0;   // 位置时间统一为战斗相对时间
   for (const e of fight.events) {
     if (!e.posValid) continue;
+    const rt = e.t - t0;
     if (e.src) {
       if (!map.has(e.src)) map.set(e.src, []);
-      map.get(e.src).push({ t: e.t, x: e.x, y: e.y, f: e.facing });
+      map.get(e.src).push({ t: rt, x: e.x, y: e.y, f: e.facing });
       if (data.units.get(e.src)?.type === "npc" && e.type !== "SPELL_HEAL") enemies.add(e.src);
       if (data.units.get(e.src)?.type === "player") players.add(e.src);
     }
     if (e.tgt) {
       if (!map.has(e.tgt)) map.set(e.tgt, []);
-      map.get(e.tgt).push({ t: e.t, x: e.x, y: e.y, f: e.facing });
+      map.get(e.tgt).push({ t: rt, x: e.x, y: e.y, f: e.facing });
       if (data.units.get(e.tgt)?.type === "npc") enemies.add(e.tgt);
       if (data.units.get(e.tgt)?.type === "player") players.add(e.tgt);
     }
@@ -522,7 +524,7 @@ function buildPositions(data, fight) {
 
 function posAt(arr, t) {
   if (!arr || !arr.length) return null;
-  let lo = 0, hi = arr.length - 1, best = null;
+  let lo = 0, hi = arr.length - 1, best = arr[0];  // 无更早记录时兜底取最早位置
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     if (arr[mid].t <= t) { best = arr[mid]; lo = mid + 1; }
@@ -559,7 +561,6 @@ function renderFightList() {
 
 function openFight() {
   const fight = LOG.fights[curFightIdx];
-  curTime = 0;
   curDur = Math.max(1, (fight.end || 0) - (fight.start || 0));
   selectedGuid = null;
   phases = [];
@@ -567,6 +568,12 @@ function openFight() {
   const pm = buildPositions(LOG, fight);
   posByUnit = pm.map;
   enemyGuids = new Set(pm.enemies);
+  // 游标从第一个位置记录时刻开始，避免打开时地图空白
+  let firstT = Infinity;
+  for (const arr of posByUnit.values()) {
+    if (arr.length && arr[0].t < firstT) firstT = arr[0].t;
+  }
+  curTime = Number.isFinite(firstT) ? Math.min(firstT, curDur) : 0;
   $("#analysisWrap").hidden = false;
   renderFightList();
   renderStats();
