@@ -315,7 +315,9 @@ const BOSS_NAMES = {
 const CLASS_SPELLS = {
   6673: "战士", 469: "战士", 78: "战士",
   1459: "法师",
-  21562: "牧师", 139: "牧师", 17: "牧师",
+  21562: "牧师", 139: "牧师", 17: "牧师", 2050: "牧师", 2051: "牧师",
+  2052: "牧师", 2053: "牧师", 2054: "牧师", 2060: "牧师", 2061: "牧师",
+  2062: "牧师", 585: "牧师", 589: "牧师", 596: "牧师", 8092: "牧师",
   1126: "德鲁伊", 467: "德鲁伊", 5185: "德鲁伊", 9858: "德鲁伊", 1328622: "德鲁伊",
   13165: "猎人", 13163: "猎人", 5118: "猎人", 1130: "猎人", 75: "猎人",
   1454: "术士", 31818: "术士", 11689: "术士", 706: "术士",
@@ -336,7 +338,7 @@ const CLASS_INFO = {
   "术士": { c: "#8787ED", t: "术", icon: "icons/class_warlock.jpg" },
   "德鲁伊": { c: "#FF7D0A", t: "德", icon: "icons/class_druid.jpg" },
 };
-// 职业图标图片缓存
+// 职业图标图片缓存（全部预载，识别到职业即用）
 const CLASS_ICON_IMGS = {};
 function classIcon(cls) {
   const ci = CLASS_INFO[cls];
@@ -348,6 +350,7 @@ function classIcon(cls) {
   }
   return CLASS_ICON_IMGS[cls];
 }
+Object.keys(CLASS_INFO).forEach(cls => classIcon(cls));
 // 玩家拥有的召唤物（宠物/图腾等）：按 GUID 类型或名字识别
 function isOwnedUnit(u) {
   if (!u) return false;
@@ -356,7 +359,9 @@ function isOwnedUnit(u) {
   return false;
 }
 
-// 背景地图图（zoneId -> {url, x0,y0,x1,y1}），需用户提供游戏内地图截图后配置
+// 背景地图图（mapId -> {url, x0,y0,x1,y1}）
+// 标定方法：拿到神庙日志的 MAP_CHANGE,mapID,"地图名",x0,y0,x1,y1 行后填 x0..y1
+// 例：1477: { url: "maps/temple_1477.jpg", x0: <来自MAP_CHANGE>, y0: ..., x1: ..., y1: ... }
 const MAP_IMAGES = {};
 
 function parseTimestamp(ts) {
@@ -445,13 +450,15 @@ function parseLogText(text, onProgress) {
       // MAP_CHANGE,mapID,"name",x0,y0,x1,y1[,x2,y2,x3,y3]
       if (f.length >= 6) {
         data.mapBounds = { id: f[1], name: f[2], x0: num(f[3]), y0: num(f[4]), x1: num(f[5]), y1: num(f[6]) };
+        data.curMapId = num(f[1]);
       }
       continue;
     }
     if (ev === "ENCOUNTER_START") {
       const eid = num(f[1]);
       const name = (eid != null && BOSS_NAMES[eid]) ? BOSS_NAMES[eid] : (f[2] || "未知首领");
-      curFight = { name, id: eid, start: t, end: null, success: null, events: [] };
+      curFight = { name, id: eid, start: t, end: null, success: null, events: [],
+                   mapId: data.curMapId || null };
       continue;
     }
     if (ev === "ENCOUNTER_END") {
@@ -477,9 +484,11 @@ function parseLogText(text, onProgress) {
       const amountI = spellBased ? 31 : 28;
       const src = data.ensureUnit(f[1], f[2]);
       const tgt = data.ensureUnit(f[5], f[6]);
-      // 职业识别：玩家施放标志性技能 / 能量类型
+      // 职业识别：玩家施放标志性技能（任何事件都可，spellID 属于施法者）
+      // 能量类型只用于"来源块"事件（伤害类事件的高级块属于目标，会误判）
       if (src && src.type === "player" && !src.class) {
-        const cls = CLASS_SPELLS[f[9]] || POWER_CLASS[num(f[spellBased ? 22 : 18])];
+        const cls = CLASS_SPELLS[f[9]] ||
+          (!TGT_BLOCK_EVENTS.has(ev) ? POWER_CLASS[num(f[spellBased ? 22 : 18])] : null);
         if (cls) src.class = cls;
       }
       const x = num(f[xI]), y = num(f[xI + 1]);
@@ -1149,7 +1158,7 @@ function drawReplayOn(canvas, ctx, H) {
     const isSel = guid === selectedGuid;
     const isBoss = guid === bossGuid;
     const [px, py] = toPx(p.x, p.y);
-    let r = type === "npc" ? 9 : type === "pet" ? 5 : 8;
+    let r = type === "npc" ? 9 : type === "pet" ? 5 : 10;   // 玩家基础 10px
     if (isBoss) r = 12;
     if (isSel) r += 3;
     ctx.beginPath();
@@ -1165,18 +1174,22 @@ function drawReplayOn(canvas, ctx, H) {
     ctx.lineWidth = isSel ? 2 : 1;
     ctx.stroke();
     ctx.lineWidth = 1;
-    // 玩家职业图标
+    // 玩家职业图标（大号头像）
     if (type === "player" && !isSel) {
       const ci = CLASS_INFO[u.class];
       const icon = ci ? classIcon(u.class) : null;
       if (icon && icon.complete && icon.naturalWidth) {
-        const ir = r + 3;
+        const ir = r + 5;   // 放大头像
         ctx.save();
         ctx.beginPath();
         ctx.arc(px, py, ir, 0, Math.PI * 2);
         ctx.clip();
         ctx.drawImage(icon, px - ir, py - ir, ir * 2, ir * 2);
         ctx.restore();
+        ctx.strokeStyle = "rgba(0,0,0,0.5)";
+        ctx.beginPath();
+        ctx.arc(px, py, ir, 0, Math.PI * 2);
+        ctx.stroke();
       } else if (ci) {
         ctx.fillStyle = ["盗贼", "牧师", "猎人"].includes(u.class) ? "#0b0b0b" : "#fff";
         ctx.font = "bold 9px system-ui";
