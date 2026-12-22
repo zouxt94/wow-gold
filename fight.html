@@ -825,8 +825,13 @@ function openFight() {
   // 特效事件：治疗绿十字（目标=玩家）、受击红环（怪物->玩家）
   healFx = [];
   hitFx = [];
+  unitDeathTimes = new Map();
   const t0f = fight.start || 0;
   for (const e of fight.events) {
+    if (e.type === "UNIT_DIED" || e.type === "UNIT_DESTROYED") {
+      if (!unitDeathTimes.has(e.src)) unitDeathTimes.set(e.src, e.t - t0f);
+      continue;
+    }
     if (!e.posValid || !e.amount) continue;
     const u = LOG.units.get(e.tgt);
     if (!u || u.type !== "player") continue;
@@ -1119,6 +1124,7 @@ let panState = null;
 let bossGuid = null;     // 首领（敌方单位中位置点最多者）
 let healFx = [];         // 治疗特效 {t,x,y}
 let hitFx = [];          // 受击特效 {t,x,y}
+let unitDeathTimes = new Map();  // guid -> 死亡时刻（战斗相对时间）
 
 function drawReplay() {
   const h1 = Math.max(200, Math.round(rpCanvas.parentElement.clientHeight));
@@ -1275,13 +1281,14 @@ function drawReplayOn(canvas, ctx, H) {
     }
   }
 
-  // 全员轨迹（窗口内最近50个点；首领加粗）
+  // 全员轨迹（窗口内最近50个点；首领加粗；死亡后轨迹截止）
   for (const [guid, arr] of posByUnit) {
     if (!arr.length) continue;
     const u = LOG.units.get(guid);
     const isEnemy = enemyGuids.has(guid);
     const isSel = guid === selectedGuid;
     const isBoss = guid === bossGuid;
+    const dTime = unitDeathTimes.get(guid);
     ctx.strokeStyle = isSel ? "rgba(51,140,237,0.75)"
       : isBoss ? "rgba(236,70,71,0.65)"
       : isEnemy ? "rgba(236,70,71,0.28)" : "rgba(231,102,36,0.25)";
@@ -1292,6 +1299,7 @@ function drawReplayOn(canvas, ctx, H) {
     for (let i = arr.length - 1; i >= 0 && count < 50; i--) {
       const p = arr[i];
       if (p.t > curTime) continue;
+      if (dTime != null && p.t > dTime) continue;   // 死亡后不再有轨迹
       if (curTime - p.t > 15) break;
       // 大跳变断线（传送/换边不连线，避免乱线）
       if (prev && Math.hypot(p.x - prev.x, p.y - prev.y) > 40) {
@@ -1317,16 +1325,19 @@ function drawReplayOn(canvas, ctx, H) {
     const isEnemy = enemyGuids.has(guid);
     const isSel = guid === selectedGuid;
     const isBoss = guid === bossGuid;
+    const dTime = unitDeathTimes.get(guid);
+    const dead = type === "player" && dTime != null && dTime <= curTime;
     const [px, py] = toPx(p.x, p.y);
     let r = type === "npc" ? 9 : type === "pet" ? 5 : 10;   // 玩家基础 10px
     if (isBoss) r = 12;
     if (isSel) r += 3;
     ctx.beginPath();
     ctx.arc(px, py, r, 0, Math.PI * 2);
-    if (owned) ctx.fillStyle = "#8a8f98";                       // 宠物/图腾：灰
-    else if (isEnemy) ctx.fillStyle = "#ec4647";                // 怪物：红
+    if (dead) ctx.fillStyle = "#6b7280";                    // 死亡：灰色
+    else if (owned) ctx.fillStyle = "#8a8f98";              // 宠物/图腾：灰
+    else if (isEnemy) ctx.fillStyle = "#ec4647";            // 怪物：红
     else if (type === "player") {
-      const ci = CLASS_INFO[u.class] || { c: "#e76624" };       // 玩家：职业色
+      const ci = CLASS_INFO[u.class] || { c: "#e76624" };   // 玩家：职业色
       ctx.fillStyle = isSel ? "#338ced" : ci.c;
     } else ctx.fillStyle = "#9c9c9c";
     ctx.fill();
@@ -1334,7 +1345,7 @@ function drawReplayOn(canvas, ctx, H) {
     ctx.lineWidth = isSel ? 2 : 1;
     ctx.stroke();
     ctx.lineWidth = 1;
-    // 玩家职业图标（大号头像）
+    // 玩家职业图标（大号头像；死亡时变灰）
     if (type === "player" && !isSel) {
       const ci = CLASS_INFO[u.class];
       const icon = ci ? classIcon(u.class) : null;
@@ -1344,14 +1355,29 @@ function drawReplayOn(canvas, ctx, H) {
         ctx.beginPath();
         ctx.arc(px, py, ir, 0, Math.PI * 2);
         ctx.clip();
+        if (dead) {
+          try { ctx.filter = "grayscale(1) brightness(0.65)"; } catch (e) {}
+        }
         ctx.drawImage(icon, px - ir, py - ir, ir * 2, ir * 2);
         ctx.restore();
-        ctx.strokeStyle = "rgba(0,0,0,0.5)";
+        ctx.strokeStyle = dead ? "rgba(0,0,0,0.7)" : "rgba(0,0,0,0.5)";
         ctx.beginPath();
         ctx.arc(px, py, ir, 0, Math.PI * 2);
         ctx.stroke();
+        // 死亡标记：小叉
+        if (dead) {
+          ctx.strokeStyle = "#c0392b";
+          ctx.lineWidth = 2.5;
+          const s2 = 6;
+          ctx.beginPath();
+          ctx.moveTo(px - s2, py - s2); ctx.lineTo(px + s2, py + s2);
+          ctx.moveTo(px + s2, py - s2); ctx.lineTo(px - s2, py + s2);
+          ctx.stroke();
+          ctx.lineWidth = 1;
+        }
       } else if (ci) {
-        ctx.fillStyle = ["盗贼", "牧师", "猎人"].includes(u.class) ? "#0b0b0b" : "#fff";
+        ctx.fillStyle = dead ? "#6b7280"
+          : (["盗贼", "牧师", "猎人"].includes(u.class) ? "#0b0b0b" : "#fff");
         ctx.font = "bold 9px system-ui";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
