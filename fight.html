@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>战斗复盘 · 魔兽世界:无限</title>
+<script src="gbk_map.js"></script>
 <style>
 :root {
   color-scheme: light;
@@ -209,20 +210,57 @@ const $ = (s) => document.querySelector(s);
 
 /* ================= 战斗日志解析 ================= */
 
-// 长格式事件：12前缀 + 14战斗属性 + 5坐标(x,y,uiMapID,facing,level) + 类型尾缀
-// 短格式事件：12前缀 + 少量尾缀
-const LONG_EVENTS = new Set([
-  "SPELL_DAMAGE", "SWING_DAMAGE", "RANGE_DAMAGE", "SPELL_PERIODIC_DAMAGE",
-  "SPELL_HEAL", "SPELL_PERIODIC_HEAL", "SPELL_ENERGIZE", "SPELL_CAST_SUCCESS",
-  "SPELL_MISSED", "SPELL_ABSORBED", "SPELL_SUMMON", "SPELL_DISPEL",
-  "SPELL_STOLEN", "SPELL_INSTAKILL", "SPELL_EXTRA_ATTACKS", "SPELL_DAMAGE_SHIELD",
-  "SPELL_DAMAGE_SHIELD_MISSED", "SPELL_DRAIN", "SPELL_LEECH", "DAMAGE_SPLIT",
-  "DAMAGE_SHIELD", "DAMAGE_SHIELD_MISSED", "SPELL_CREATE", "SPELL_RESURRECT",
+// 事件布局（0起索引，f[0]=事件名）：
+//   12前缀（技能类）：src(1-4) tgt(5-8) spellID(9) spellName(10) school(11)
+//     高级段(12-25, 14字段) x(26) y(27) uiMapID(28) facing(29) level(30) 尾缀(31起, amount=31)
+//   8前缀（平砍/环境类）：src(1-4) tgt(5-8)
+//     高级段(9-22, 14字段) x(23) y(24) uiMapID(25) facing(26) level(27) 尾缀(28起, amount=28)
+const LONG_SPELL = new Set([
+  "SPELL_DAMAGE", "RANGE_DAMAGE", "SPELL_PERIODIC_DAMAGE",
+  "SPELL_HEAL", "SPELL_PERIODIC_HEAL", "SPELL_ENERGIZE", "SPELL_PERIODIC_ENERGIZE",
+  "SPELL_CAST_SUCCESS", "SPELL_MISSED", "SPELL_ABSORBED", "SPELL_SUMMON",
+  "SPELL_DISPEL", "SPELL_STOLEN", "SPELL_INSTAKILL", "SPELL_EXTRA_ATTACKS",
+  "SPELL_DAMAGE_SHIELD", "SPELL_DRAIN", "SPELL_LEECH", "SPELL_CREATE",
+  "SPELL_RESURRECT", "SPELL_INTERRUPT", "DAMAGE_SHIELD", "DAMAGE_SPLIT",
 ]);
-const DAMAGE_EVENTS = new Set(["SPELL_DAMAGE", "SWING_DAMAGE", "RANGE_DAMAGE",
-  "SPELL_PERIODIC_DAMAGE", "SPELL_DAMAGE_SHIELD", "SPELL_EXTRA_ATTACKS",
-  "DAMAGE_SHIELD", "DAMAGE_SPLIT", "SPELL_LEECH"]);
+const LONG_NOSPELL = new Set([
+  "SWING_DAMAGE", "SWING_DAMAGE_LANDED", "SWING_MISSED", "ENVIRONMENTAL_DAMAGE",
+]);
+const DAMAGE_EVENTS = new Set(["SPELL_DAMAGE", "RANGE_DAMAGE", "SPELL_PERIODIC_DAMAGE",
+  "SPELL_DAMAGE_SHIELD", "SPELL_EXTRA_ATTACKS", "DAMAGE_SHIELD", "DAMAGE_SPLIT",
+  "SPELL_LEECH", "SWING_DAMAGE", "SWING_DAMAGE_LANDED", "ENVIRONMENTAL_DAMAGE"]);
 const HEAL_EVENTS = new Set(["SPELL_HEAL", "SPELL_PERIODIC_HEAL"]);
+
+// 乱码还原：字段文本 -> GBK字节(查表) -> UTF-8解码（整串解码，部分坏字节产生�）
+function fixFieldText(s) {
+  if (!s || !/[\u4e00-\u9fff]/.test(s) || !window.GBK_MAP) return s;
+  const bytes = [];
+  let miss = 0;
+  for (const ch of s) {
+    const code = ch.codePointAt(0);
+    if (code < 128) { bytes.push(code); continue; }
+    const b = window.GBK_MAP.get(code);
+    if (b) { bytes.push(b[0], b[1]); }
+    else { miss++; }
+  }
+  if (!bytes.length) return s;
+  let fixed;
+  try { fixed = new TextDecoder("utf-8").decode(new Uint8Array(bytes)); }
+  catch (e) { return s; }
+  // 评估还原质量：可读汉字 vs 替换符
+  const cjk = (fixed.match(/[\u4e00-\u9fff]/g) || []).length;
+  const bad = (fixed.match(/\uFFFD/g) || []).length;
+  if (cjk > 0 && bad <= cjk && cjk >= (s.match(/[\u4e00-\u9fff]/g) || []).length * 0.5) {
+    return fixed;
+  }
+  return s;
+}
+
+// 首领ID -> 中文名覆盖（名字乱码不可恢复时兜底；ID 是数字不受传输影响）
+const BOSS_NAMES = {
+  3584: "伊兰尼库斯的阴影", 3586: "摩弗拉斯", 3587: "德拉维萨",
+  3588: "哈卡的化身", 3589: "预言者迦玛兰",
+};
 
 function parseTimestamp(ts) {
   // MM/DD/YYYY HH:MM:SS.mmmm
@@ -241,29 +279,25 @@ function splitLine(line) {
   while (rest.length) {
     if (rest[0] === '"') {
       const end = rest.indexOf('",');
-      if (end === -1) { fields.push(rest.slice(1, rest.endsWith('"') ? -1 : undefined)); break; }
-      fields.push(rest.slice(1, end));
+      if (end === -1) { fields.push(fixFieldText(rest.slice(1, rest.endsWith('"') ? -1 : undefined))); break; }
+      fields.push(fixFieldText(rest.slice(1, end)));
       rest = rest.slice(end + 2);
     } else {
       const c = rest.indexOf(",");
-      if (c === -1) { fields.push(rest); break; }
-      fields.push(rest.slice(0, c));
+      if (c === -1) { fields.push(fixFieldText(rest)); break; }
+      fields.push(fixFieldText(rest.slice(0, c)));
       rest = rest.slice(c + 1);
     }
   }
   return { t: parseTimestamp(m[1]), event: m[2], f: fields };
 }
 
-// 事件类型 -> 关键字段索引（基于长/短布局）
-const IDX = {
-  srcGUID: 1, srcName: 2, tgtGUID: 5, tgtName: 6,
-  spellID: 9, spellName: 10,
-  posX: 26, posY: 27, facing: 29, level: 30,   // 长格式（1起）
-};
 function num(v) { const n = parseFloat(v); return Number.isFinite(n) ? n : null; }
 
-function isLong(ev) { return LONG_EVENTS.has(ev); }
+function isLong(ev) { return LONG_SPELL.has(ev) || LONG_NOSPELL.has(ev); }
+function hasSpellFields(ev) { return LONG_SPELL.has(ev); }
 
+// 单位类型
 function unitType(guid) {
   if (!guid) return "unknown";
   if (guid.startsWith("Player-")) return "player";
@@ -271,6 +305,11 @@ function unitType(guid) {
   if (guid.startsWith("Creature-")) return "npc";
   if (guid.startsWith("Vehicle-")) return "pet";
   return "unknown";
+}
+
+// 名称合法性：拒绝 "0"、"nil"、纯数字
+function okName(n) {
+  return n && n !== "0" && n !== "nil" && !/^\d+$/.test(n);
 }
 
 class LogData {
@@ -283,8 +322,8 @@ class LogData {
   ensureUnit(guid, name) {
     if (!guid || guid === "0000000000000000") return null;
     let u = this.units.get(guid);
-    if (!u) { u = { guid, name: name || guid, type: unitType(guid) }; this.units.set(guid, u); }
-    else if (!u.name && name) u.name = name;
+    if (!u) { u = { guid, name: okName(name) ? name : "", type: unitType(guid) }; this.units.set(guid, u); }
+    else if (!u.name && okName(name)) u.name = name;
     return u;
   }
 }
@@ -313,8 +352,9 @@ function parseLogText(text, onProgress) {
       continue;
     }
     if (ev === "ENCOUNTER_START") {
-      curFight = { name: f[2] || "未知首领", id: num(f[1]), start: t, end: null,
-                   success: null, events: [] };
+      const eid = num(f[1]);
+      const name = (eid != null && BOSS_NAMES[eid]) ? BOSS_NAMES[eid] : (f[2] || "未知首领");
+      curFight = { name, id: eid, start: t, end: null, success: null, events: [] };
       continue;
     }
     if (ev === "ENCOUNTER_END") {
@@ -329,30 +369,32 @@ function parseLogText(text, onProgress) {
     const store = curFight ? curFight.events : null;
 
     if (ev === "COMBATANT_INFO") {
-      // COMBATANT_INFO,guid,name,faction,spec,strength,...（class 位置因版本而异，尽量猜）
-      const u = data.ensureUnit(f[1], f[2]);
-      if (u) { u.faction = num(f[3]); }
+      // v22 版 COMBATANT_INFO 第二字段不是名字，名字来自其他事件，这里只登记单位
+      data.ensureUnit(f[1], null);
       continue;
     }
 
-    if (isLong(ev) && f.length >= 31) {
-      const src = data.ensureUnit(f[IDX.srcGUID], f[IDX.srcName]);
-      const tgt = data.ensureUnit(f[IDX.tgtGUID], f[IDX.tgtName]);
-      const x = num(f[IDX.posX]), y = num(f[IDX.posY]);
-      const facing = num(f[IDX.facing]);
+    if (isLong(ev) && f.length >= (hasSpellFields(ev) ? 31 : 27)) {
+      const spellBased = hasSpellFields(ev);
+      const xI = spellBased ? 26 : 23;
+      const amountI = spellBased ? 31 : 28;
+      const src = data.ensureUnit(f[1], f[2]);
+      const tgt = data.ensureUnit(f[5], f[6]);
+      const x = num(f[xI]), y = num(f[xI + 1]);
+      const facing = num(f[xI + 3]);
       let amount = null;
-      if (DAMAGE_EVENTS.has(ev)) amount = num(f[31]);           // amount
-      else if (HEAL_EVENTS.has(ev)) amount = num(f[31]);
-      else if (ev === "SPELL_ENERGIZE") amount = num(f[31]);
+      if (DAMAGE_EVENTS.has(ev) || HEAL_EVENTS.has(ev) || ev === "SPELL_ENERGIZE" ||
+          ev === "SPELL_PERIODIC_ENERGIZE") {
+        amount = num(f[amountI]);
+        if (amount != null) amount = Math.round(amount);
+      }
       const evRec = {
         t, type: ev, src: src ? src.guid : null, tgt: tgt ? tgt.guid : null,
-        spell: f[IDX.spellID], spellName: f[IDX.spellName],
-        amount: amount != null ? Math.round(amount) : null,
-        x, y, facing,
-        posValid: x != null && y != null,
+        spell: spellBased ? f[9] : null, spellName: spellBased ? f[10] : null,
+        amount, x, y, facing,
+        posValid: x != null && y != null && (Math.abs(x) > 1 || Math.abs(y) > 1),
       };
       if (store) store.push(evRec);
-      else if (ev === "UNIT_DIED") {} // 无事
       continue;
     }
     // 短格式 / 特殊事件
@@ -889,7 +931,7 @@ function updateReadout() {
 $("#playBtn").onclick = () => {
   playing = !playing;
   $("#playBtn").textContent = playing ? "⏸ 暂停" : "▶ 播放";
-  if (playing) requestAnimationFrame(tick);
+  if (playing) { lastFrame = performance.now(); requestAnimationFrame(tick); }
 };
 $("#speedSel").onchange = (e) => { speed = parseFloat(e.target.value); };
 function tick(ts) {
