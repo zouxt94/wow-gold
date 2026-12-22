@@ -895,17 +895,18 @@ function openFight() {
     const u = LOG.units.get(e.tgt);
     const tgtIsPlayer = u && u.type === "player";
     const tgtIsBoss = bossGuid != null && e.tgt === bossGuid;
+    const srcName = (LOG.units.get(e.src)?.name || "").slice(0, 16);
     if (HEAL_EVENTS.has(e.type) && tgtIsPlayer) {
       healNums.push({ t: rt, x: e.x, y: e.y, a: e.amount, crit: e.crit });
       let arr = panelHeal.get(e.tgt);
       if (!arr) { arr = []; panelHeal.set(e.tgt, arr); }
-      arr.push({ t: rt, a: e.amount, crit: e.crit, name: e.spellName });
+      arr.push({ t: rt, a: e.amount, crit: e.crit, name: e.spellName, srcName });
     } else if (DAMAGE_EVENTS.has(e.type) && (tgtIsPlayer || tgtIsBoss)) {
       dmgNums.push({ t: rt, x: e.x, y: e.y, a: e.amount, crit: e.crit });
       if (tgtIsPlayer) {
         let arr = panelDmg.get(e.tgt);
         if (!arr) { arr = []; panelDmg.set(e.tgt, arr); }
-        arr.push({ t: rt, a: e.amount, crit: e.crit, melee: e.melee, name: e.spellName });
+        arr.push({ t: rt, a: e.amount, crit: e.crit, melee: e.melee, name: e.spellName, srcName });
       }
     }
   }
@@ -1185,6 +1186,7 @@ let lastFrame = 0;
 let viewBounds = null;   // 平滑视野
 let viewZoom = 1;        // 滚轮缩放
 let viewOffset = { x: 0, y: 0 };  // 拖拽平移（码）
+let lastViewO = { ox: 0, oy: 0 }; // 上一帧视口原点（点击命中检测用）
 let lastViewScale = 1;   // 上次绘制的 像素/码
 let lastViewB = null;    // 上次绘制的视野范围
 let fsOpen = false;      // 全屏回放
@@ -1288,6 +1290,7 @@ function drawReplayOn(canvas, ctx, H) {
   lastViewScale = scale;
   const ox = (W - rangeX * scale) / 2 - b.minX * scale;
   const oy = (H - rangeY * scale) / 2 - b.minY * scale;
+  lastViewO = { ox, oy };
   function toPx(x, y) { return [ox + x * scale, oy + y * scale]; }
 
   // 网格（每25码一格）
@@ -1585,23 +1588,26 @@ function drawReplayOn(canvas, ctx, H) {
     }
   }
 
-  // 选中单位战斗数据弹窗（右侧半透明）
+  // 选中单位事件播报列表（右侧半透明弹窗）
   if (selectedGuid) {
     const su = LOG.units.get(selectedGuid);
     if (su) {
       const dmgArr = panelDmg.get(selectedGuid) || [];
       const healArr = panelHeal.get(selectedGuid) || [];
-      // 汇总（缓存）
-      if (!panelTotals.has(selectedGuid)) {
-        let dt = 0, ht = 0, dc = 0, hc = 0;
-        for (const d of dmgArr) { dt += d.a; if (d.crit) dc++; }
-        for (const h of healArr) { ht += h.a; if (h.crit) hc++; }
-        panelTotals.set(selectedGuid, { dt, ht, dc, hc });
+      // 合并该玩家的受击+受治疗事件，取当前时刻之前最近的 6 条（新的在上）
+      const feed = [];
+      for (const d of dmgArr) {
+        if (d.t <= curTime) feed.push({ t: d.t, kind: "dmg", src: d.srcName, spell: d.name,
+                                        melee: d.melee, a: d.a, crit: d.crit });
       }
-      const tot = panelTotals.get(selectedGuid);
-      const lastDmg = latestAt(dmgArr, curTime);
-      const lastHeal = latestAt(healArr, curTime);
-      const pw = 238, ph = 226;
+      for (const h of healArr) {
+        if (h.t <= curTime) feed.push({ t: h.t, kind: "heal", src: h.srcName, spell: h.name,
+                                        melee: false, a: h.a, crit: h.crit });
+      }
+      feed.sort((x, y) => y.t - x.t);
+      const MAXN = 6;
+      const list = feed.slice(0, MAXN);
+      const pw = 292, lineH = 30, ph = 60 + lineH * MAXN;
       const px = W - pw - 12, py2 = 100;
       ctx.save();
       ctx.fillStyle = "rgba(13,17,23,0.72)";
@@ -1611,61 +1617,42 @@ function drawReplayOn(canvas, ctx, H) {
       ctx.strokeRect(px, py2, pw, ph);
       ctx.textAlign = "left";
       ctx.textBaseline = "alphabetic";
-      let yy = py2 + 24;
       // 标题
       ctx.fillStyle = "#fff";
       ctx.font = "bold 14px system-ui";
-      ctx.fillText((su.name || "单位").slice(0, 14), px + 14, yy);
-      ctx.fillStyle = "#9aa4b2";
-      ctx.font = "12px system-ui";
-      const clsTag = su.class ? " · " + su.class : "";
-      ctx.fillText("承伤 " + tot.dt.toLocaleString() + " · 受治疗 " + tot.ht.toLocaleString(), px + 14, yy + 18);
-      if (su.class) {
-        ctx.fillStyle = "#8b95a5";
-        ctx.fillText(su.class, px + 14, yy + 36);
-        yy += 18;
-      }
-      yy += 22;
+      ctx.fillText((su.name || "单位").slice(0, 14) + (su.class ? " · " + su.class : ""), px + 14, py2 + 22);
       ctx.strokeStyle = "rgba(255,255,255,0.12)";
-      ctx.beginPath(); ctx.moveTo(px + 10, yy); ctx.lineTo(px + pw - 10, yy); ctx.stroke();
-      yy += 20;
-      // 最近受击
-      ctx.fillStyle = "#ff9d93";
-      ctx.font = "bold 12px system-ui";
-      ctx.fillText("最近受击", px + 14, yy);
-      if (lastDmg) {
-        const ago = curTime - lastDmg.t;
-        ctx.fillStyle = "#fff";
-        ctx.font = "bold 15px system-ui";
-        ctx.fillText("-" + lastDmg.a.toLocaleString() + (lastDmg.crit ? " 暴击" : ""), px + 14, yy + 18);
-        ctx.fillStyle = "#c6cdd6";
-        ctx.font = "11px system-ui";
-        const typeTag = lastDmg.melee ? "普通攻击" : ("技能「" + (lastDmg.name || "?") + "」");
-        ctx.fillText(typeTag.slice(0, 24), px + 14, yy + 34);
-        ctx.fillStyle = "#7d8794";
-        ctx.fillText(ago.toFixed(1) + " 秒前" + (lastDmg.crit ? " · 暴击" : ""), px + 14, yy + 48);
-      } else {
+      ctx.beginPath(); ctx.moveTo(px + 10, py2 + 34); ctx.lineTo(px + pw - 10, py2 + 34); ctx.stroke();
+      if (!list.length) {
         ctx.fillStyle = "#7d8794";
         ctx.font = "12px system-ui";
-        ctx.fillText("暂无受击记录", px + 14, yy + 18);
+        ctx.fillText("暂无受击/治疗记录", px + 14, py2 + 56);
       }
-      yy += 66;
-      // 最近治疗
-      ctx.fillStyle = "#8fe8a8";
-      ctx.font = "bold 12px system-ui";
-      ctx.fillText("最近治疗", px + 14, yy);
-      if (lastHeal) {
-        const ago = curTime - lastHeal.t;
-        ctx.fillStyle = "#fff";
-        ctx.font = "bold 15px system-ui";
-        ctx.fillText("+" + lastHeal.a.toLocaleString() + (lastHeal.crit ? " 暴击" : ""), px + 14, yy + 18);
+      let yy = py2 + 54;
+      for (const e of list) {
+        const sName = e.src ? (e.src.slice(0, 9) + (e.src.length > 9 ? "…" : "")) : "?";
         ctx.fillStyle = "#7d8794";
         ctx.font = "11px system-ui";
-        ctx.fillText(ago.toFixed(1) + " 秒前", px + 14, yy + 34);
-      } else {
-        ctx.fillStyle = "#7d8794";
-        ctx.font = "12px system-ui";
-        ctx.fillText("暂无治疗记录", px + 14, yy + 18);
+        ctx.fillText(fmtTime(e.t) + "  " + sName, px + 14, yy + 8);
+        let rest = "";
+        if (e.kind === "heal") rest = (e.melee ? "普通" : "「" + (e.spell || "?").slice(0, 8) + "」") + " 恢复";
+        else rest = (e.melee ? "普通攻击" : "「" + (e.spell || "?").slice(0, 8) + "」") + " 造成";
+        const amtTxt = (e.kind === "heal" ? "+" : "-") + e.a.toLocaleString();
+        const critTxt = e.crit ? " 暴击" : "";
+        ctx.fillStyle = "#c9d2de";
+        ctx.font = "11px system-ui";
+        const restW = ctx.measureText(rest).width;
+        ctx.fillText(rest, px + 14, yy + 24);
+        ctx.fillStyle = e.kind === "heal" ? "#7ee2a0" : "#ff8f84";
+        ctx.font = "bold 12px system-ui";
+        ctx.fillText(amtTxt, px + 14 + restW + 4, yy + 24);
+        if (e.crit) {
+          const amtW = ctx.measureText(amtTxt).width;
+          ctx.fillStyle = "#ffa62e";
+          ctx.font = "bold 11px system-ui";
+          ctx.fillText("暴击", px + 14 + restW + 4 + amtW + 4, yy + 24);
+        }
+        yy += lineH;
       }
       ctx.restore();
     }
@@ -1718,6 +1705,20 @@ function currentMapId() {
   return id;
 }
 let calibMapId = null;
+// 点击命中检测：画布坐标 -> 当前时刻处于该位置附近的单位 guid（无则 null）
+function hitTestUnit(cx, cy) {
+  if (!lastViewScale || !lastViewO) return null;
+  const wx = (cx - lastViewO.ox) / lastViewScale;
+  const wy = (cy - lastViewO.oy) / lastViewScale;
+  let best = null, bestD = 15;
+  for (const [guid, arr] of posByUnit) {
+    const p = posAt(arr, curTime);
+    if (!p) continue;
+    const d = Math.hypot(p.x - wx, p.y - wy);
+    if (d < bestD) { bestD = d; best = guid; }
+  }
+  return best;
+}
 function setupReplayPointer(canvas) {
   canvas.addEventListener("pointerdown", (e) => {
     canvas.setPointerCapture(e.pointerId);
@@ -1745,6 +1746,13 @@ function setupReplayPointer(canvas) {
     if (!panState || e.pointerId !== panState.id) return;
     if (!panState.moved) {
       const rect = canvas.getBoundingClientRect();
+      // 先检测是否点中了某个单位头像
+      const hit = hitTestUnit(e.clientX - rect.left, e.clientY - rect.top);
+      if (hit) {
+        selectedGuid = hit;
+        drawReplay();
+        return;
+      }
       const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
       curTime = ratio * curDur;
       updateReadout(); drawTimeline(); drawReplay();
