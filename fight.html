@@ -889,8 +889,9 @@ function buildFeedList(guid, tEnd) {
   return picked;
 }
 
-function posAt(arr, t) {
+function posAt(arr, t, maxGap) {
   if (!arr || !arr.length) return null;
+  if (maxGap == null) maxGap = 3;
   // 时间早于第一个位置点：直接取第一个（不外推，防止除以零产生非有限值）
   if (t <= arr[0].t) return { t, x: arr[0].x, y: arr[0].y, f: arr[0].f };
   let lo = 0, hi = arr.length - 1, bestIdx = 0;
@@ -901,8 +902,8 @@ function posAt(arr, t) {
   }
   const a = arr[bestIdx];
   const b = arr[bestIdx + 1];
-  // 相邻采样点间平滑插值（间隔>0且<=3秒且距离<=80码才插，防止跨传送跳变；不外推）
-  if (b && (b.t - a.t) > 0 && (b.t - a.t) <= 3 &&
+  // 相邻采样点间平滑插值（间隔>0且<=maxGap且距离<=80码才插，防止跨传送跳变；不外推）
+  if (b && (b.t - a.t) > 0 && (b.t - a.t) <= maxGap &&
       Math.hypot(b.x - a.x, b.y - a.y) <= 80) {
     const k = (t - a.t) / (b.t - a.t);
     let f = a.f;
@@ -1422,7 +1423,7 @@ function drawReplayOn(canvas, ctx, H) {
     if (!arr.length || curTime < arr[0].t) continue;
     const d = unitDeathTimes.get(guid);
     if (d && d.destroyed && d.t <= curTime) continue;
-    const p = posAt(arr, curTime);
+    const p = posAt(arr, curTime, LOG.units.get(guid)?.type === "player" ? 12 : 3);
     if (!p) continue;
     if (p.x < b.minX) b.minX = p.x;
     if (p.x > b.maxX) b.maxX = p.x;
@@ -1548,7 +1549,8 @@ function drawReplayOn(canvas, ctx, H) {
     if (!arr.length) continue;
     // 出现以后才显示：第一条位置记录时刻前（如 Boss 25% 才召唤的分身/影子）不画
     if (curTime < arr[0].t) continue;
-    const p = posAt(arr, curTime);
+    const ut = LOG.units.get(guid)?.type;
+    const p = posAt(arr, curTime, ut === "player" ? 12 : 3);
     if (!p) continue;
     const u = LOG.units.get(guid);
     const type = u?.type || "unknown";
@@ -1679,7 +1681,7 @@ function drawReplayOn(canvas, ctx, H) {
       if (e.t > curTime) break;
       const srcArr = posByUnit.get(e.src);
       if (!srcArr) continue;
-      const sp = posAt(srcArr, e.t);
+      const sp = posAt(srcArr, e.t, LOG.units.get(e.src)?.type === "player" ? 12 : 3);
       if (!sp) continue;
       const [x0, y0] = toPx(sp.x, sp.y);
       const [x1, y1] = toPx(e.x, e.y);
@@ -1918,7 +1920,7 @@ function hitTestUnit(cx, cy) {
   const wy = (cy - lastViewO.oy) / lastViewScale;
   let best = null, bestD = 15;
   for (const [guid, arr] of posByUnit) {
-    const p = posAt(arr, curTime);
+    const p = posAt(arr, curTime, LOG.units.get(guid)?.type === "player" ? 12 : 3);
     if (!p) continue;
     const d = Math.hypot(p.x - wx, p.y - wy);
     if (d < bestD) { bestD = d; best = guid; }
