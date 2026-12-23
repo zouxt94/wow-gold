@@ -624,6 +624,7 @@ function parseLogText(text, onProgress) {
         flags,
         crit, melee: !spellBased,
         posValid: posOwner != null && x != null && y != null &&
+                  Number.isFinite(x) && Number.isFinite(y) &&
                   (Math.abs(x) > 1 || Math.abs(y) > 1),
         posOwner: posOwner ? posOwner.guid : null,
       };
@@ -795,8 +796,82 @@ function latestAt(arr, t) {
   return ans >= 0 ? arr[ans] : null;
 }
 
+// 构建选中单位的播报列表：合并五路事件（受击/受治疗/施法/造成伤害/给予治疗）
+// → 施法去重 → 同刻合并 → 均衡选取（保证受击/受治疗可见），返回按时间升序的列表
+function buildFeedList(guid, tEnd) {
+  const feed = [];
+  for (const d of (panelDmg.get(guid) || [])) {
+    if (d.t <= tEnd) feed.push({ t: d.t, kind: "dmgIn", src: d.srcName, spell: d.name,
+                                 melee: d.melee, a: d.a, crit: d.crit });
+  }
+  for (const h of (panelHeal.get(guid) || [])) {
+    if (h.t <= tEnd) feed.push({ t: h.t, kind: "healIn", src: h.srcName, spell: h.name,
+                                 melee: false, a: h.a, crit: h.crit });
+  }
+  for (const c of (panelCast.get(guid) || [])) {
+    if (c.t <= tEnd) feed.push({ t: c.t, kind: "cast", tgt: c.tgtName, spell: c.name,
+                                 a: 0, crit: false });
+  }
+  for (const d of (panelDmgOut.get(guid) || [])) {
+    if (d.t <= tEnd) feed.push({ t: d.t, kind: "dmgOut", tgt: d.tgtName, spell: d.name,
+                                 melee: d.melee, a: d.a, crit: d.crit });
+  }
+  for (const h of (panelHealOut.get(guid) || [])) {
+    if (h.t <= tEnd) feed.push({ t: h.t, kind: "healOut", tgt: h.tgtName, spell: h.name,
+                                 melee: false, a: h.a, crit: h.crit });
+  }
+  feed.sort((x, y) => x.t - y.t);
+  // 施法去重：同一法术在 1.5 秒内已有伤害/治疗事件跟随的施法条目省略
+  const skip = new Set();
+  for (let i = 0; i < feed.length; i++) {
+    if (feed[i].kind !== "cast") continue;
+    for (let j = i + 1; j < feed.length && feed[j].t - feed[i].t <= 1.5; j++) {
+      if ((feed[j].kind === "dmgOut" || feed[j].kind === "healOut" ||
+           feed[j].kind === "dmgIn" || feed[j].kind === "healIn") &&
+          feed[j].spell === feed[i].spell) {
+        skip.add(i);
+        break;
+      }
+    }
+  }
+  // 同一时刻的重复命中合并（±0.05s 同来源同法术）：金额相加 + ×N 标记
+  const merged = [];
+  for (let fi = 0; fi < feed.length; fi++) {
+    const e = feed[fi];
+    if (skip.has(fi)) continue;
+    const last = merged[merged.length - 1];
+    if (last && Math.abs(last.t - e.t) < 0.05 && last.kind === e.kind &&
+        last.src === e.src && last.tgt === e.tgt && last.spell === e.spell) {
+      last.a += e.a;
+      last.multi = (last.multi || 1) + 1;
+      last.crit = last.crit || e.crit;
+    } else {
+      merged.push({ ...e });
+    }
+  }
+  // 均衡选取：强制保留最近 3 条受击 + 2 条受治疗，其余按时间从新到旧补齐至 8 条
+  const MAXN = 8;
+  const picked = [];
+  const used = new Set();
+  const takeLast = (arr, n) => {
+    for (let i = arr.length - 1; i >= 0 && n > 0; i--) {
+      const idx = merged.indexOf(arr[i]);
+      if (idx >= 0 && !used.has(idx)) { used.add(idx); picked.push(arr[i]); n--; }
+    }
+  };
+  takeLast(merged.filter(e => e.kind === "dmgIn"), 3);
+  takeLast(merged.filter(e => e.kind === "healIn"), 2);
+  for (let i = merged.length - 1; i >= 0 && picked.length < MAXN; i--) {
+    if (!used.has(i)) { used.add(i); picked.push(merged[i]); }
+  }
+  picked.sort((x, y) => x.t - y.t);
+  return picked;
+}
+
 function posAt(arr, t) {
   if (!arr || !arr.length) return null;
+  // 时间早于第一个位置点：直接取第一个（不外推，防止除以零产生非有限值）
+  if (t <= arr[0].t) return { t, x: arr[0].x, y: arr[0].y, f: arr[0].f };
   let lo = 0, hi = arr.length - 1, bestIdx = 0;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
@@ -805,8 +880,9 @@ function posAt(arr, t) {
   }
   const a = arr[bestIdx];
   const b = arr[bestIdx + 1];
-  // 相邻采样点间平滑插值（间隔<=3秒且距离<=80码才插，防止跨传送跳变）
-  if (b && (b.t - a.t) <= 3 && Math.hypot(b.x - a.x, b.y - a.y) <= 80) {
+  // 相邻采样点间平滑插值（间隔>0且<=3秒且距离<=80码才插，防止跨传送跳变；不外推）
+  if (b && (b.t - a.t) > 0 && (b.t - a.t) <= 3 &&
+      Math.hypot(b.x - a.x, b.y - a.y) <= 80) {
     const k = (t - a.t) / (b.t - a.t);
     let f = a.f;
     if (a.f != null && b.f != null) {
@@ -891,6 +967,7 @@ function openFight() {
   panelDmgOut = new Map(); // guid -> [{t, tgtName, name, melee, a, crit}]
   panelHealOut = new Map();// guid -> [{t, tgtName, name, a, crit}]
   panelTotals = new Map();
+  feedCache = { guid: null, t: -1, list: null };
   unitDeathTimes = new Map();
   const t0f = fight.start || 0;
   for (const e of fight.events) {
@@ -1248,6 +1325,7 @@ let panelCast = new Map(); // guid -> [{t,name,tgtName}] 施法
 let panelDmgOut = new Map(); // guid -> [{t,tgtName,name,melee,a,crit}] 造成的伤害
 let panelHealOut = new Map(); // guid -> [{t,tgtName,name,a,crit}] 给予的治疗
 let panelTotals = new Map(); // guid -> {dt,ht,dc,hc} 汇总缓存
+let feedCache = { guid: null, t: -1, list: null };  // 弹窗列表缓存
 let unitDeathTimes = new Map();  // guid -> {t: 死亡时刻, destroyed: 是否销毁(召唤物)}
 
 function drawReplay() {
@@ -1269,8 +1347,16 @@ function drawReplayOn(canvas, ctx, H) {
   const t0 = curTime;
   const pts = [];
   for (const arr of posByUnit.values()) {
-    for (const p of arr) {
-      if (p.t < t0 - 15) continue;
+    if (!arr.length) continue;
+    // 二分定位窗口起点（第一个 >= t0-15 的位置），避免从头全量扫描
+    let lo = 0, hi = arr.length - 1, from = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (arr[mid].t < t0 - 15) { from = mid + 1; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    for (let i = from; i < arr.length; i++) {
+      const p = arr[i];
       if (p.t > t0 + 15) break;
       pts.push(p);
     }
@@ -1356,6 +1442,12 @@ function drawReplayOn(canvas, ctx, H) {
           minY: b.minY + viewOffset.y, maxY: b.maxY + viewOffset.y };
   }
   lastViewB = b;
+  // 视野边界兜底：任何非有限值（数据异常导致）→ 用场地范围或默认 100x100
+  if (!Number.isFinite(b.minX) || !Number.isFinite(b.maxX) ||
+      !Number.isFinite(b.minY) || !Number.isFinite(b.maxY)) {
+    if (arenaBounds) b = { ...arenaBounds };
+    else b = { minX: -50, maxX: 50, minY: -50, maxY: 50 };
+  }
   const pad = 36;
   const rangeX = Math.max(1, b.maxX - b.minX), rangeY = Math.max(1, b.maxY - b.minY);
   const scale = Math.min((W - pad * 2) / rangeX, (H - pad * 2) / rangeY);
@@ -1395,15 +1487,17 @@ function drawReplayOn(canvas, ctx, H) {
     ctx.lineWidth = 1;
   }
 
-  // 网格（每25码一格）
+  // 网格（每25码一格，最多400条线，防御异常视野）
   ctx.strokeStyle = "rgba(255,255,255,0.05)";
   ctx.lineWidth = 1;
   const gridStep = 25;
-  for (let gx = Math.floor(b.minX / gridStep) * gridStep; gx <= b.maxX; gx += gridStep) {
+  let gx = Math.floor(b.minX / gridStep) * gridStep, gCount = 0;
+  for (; gx <= b.maxX && gCount < 400; gx += gridStep, gCount++) {
     const [px] = toPx(gx, b.minY);
     ctx.beginPath(); ctx.moveTo(px, pad); ctx.lineTo(px, H - pad); ctx.stroke();
   }
-  for (let gy = Math.floor(b.minY / gridStep) * gridStep; gy <= b.maxY; gy += gridStep) {
+  let gy = Math.floor(b.minY / gridStep) * gridStep; gCount = 0;
+  for (; gy <= b.maxY && gCount < 400; gy += gridStep, gCount++) {
     const [, py] = toPx(b.minX, gy);
     ctx.beginPath(); ctx.moveTo(pad, py); ctx.lineTo(W - pad, py); ctx.stroke();
   }
@@ -1438,9 +1532,15 @@ function drawReplayOn(canvas, ctx, H) {
     ctx.beginPath();
     let started = false, count = 0;
     let prev = null;
-    for (let i = arr.length - 1; i >= 0 && count < 50; i--) {
+    // 二分定位 curTime 前最后一个位置点，从那里往前取（避免从尾部全量扫描）
+    let lo = 0, hi = arr.length - 1, idx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (arr[mid].t <= curTime) { idx = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    for (let i = idx; i >= 0 && count < 50; i--) {
       const p = arr[i];
-      if (p.t > curTime) continue;
       if (dTime != null && p.t > dTime) continue;   // 死亡后不再有轨迹
       if (curTime - p.t > 15) break;
       // 大跳变断线（传送/换边不连线，避免乱线）
@@ -1657,74 +1757,12 @@ function drawReplayOn(canvas, ctx, H) {
   if (selectedGuid) {
     const su = LOG.units.get(selectedGuid);
     if (su) {
-      // 合并五路事件：受击/受治疗/施法/造成伤害/给予治疗（该玩家视角）
-      const feed = [];
-      for (const d of (panelDmg.get(selectedGuid) || [])) {
-        if (d.t <= curTime) feed.push({ t: d.t, kind: "dmgIn", src: d.srcName, spell: d.name,
-                                        melee: d.melee, a: d.a, crit: d.crit });
+      // feed 缓存：选中不变且时间推移<0.3s 时复用上次构建结果（避免每帧重建大列表）
+      if (feedCache.guid !== selectedGuid || feedCache.list === null ||
+          Math.abs(feedCache.t - curTime) > 0.3) {
+        feedCache = { guid: selectedGuid, t: curTime, list: buildFeedList(selectedGuid, curTime) };
       }
-      for (const h of (panelHeal.get(selectedGuid) || [])) {
-        if (h.t <= curTime) feed.push({ t: h.t, kind: "healIn", src: h.srcName, spell: h.name,
-                                        melee: false, a: h.a, crit: h.crit });
-      }
-      for (const c of (panelCast.get(selectedGuid) || [])) {
-        if (c.t <= curTime) feed.push({ t: c.t, kind: "cast", tgt: c.tgtName, spell: c.name,
-                                        a: 0, crit: false });
-      }
-      for (const d of (panelDmgOut.get(selectedGuid) || [])) {
-        if (d.t <= curTime) feed.push({ t: d.t, kind: "dmgOut", tgt: d.tgtName, spell: d.name,
-                                        melee: d.melee, a: d.a, crit: d.crit });
-      }
-      for (const h of (panelHealOut.get(selectedGuid) || [])) {
-        if (h.t <= curTime) feed.push({ t: h.t, kind: "healOut", tgt: h.tgtName, spell: h.name,
-                                        melee: false, a: h.a, crit: h.crit });
-      }
-      feed.sort((x, y) => x.t - y.t);
-      // 施法去重：同一法术在 1.5 秒内已有伤害/治疗事件跟随的施法条目省略
-      const skip = new Set();
-      for (let i = 0; i < feed.length; i++) {
-        if (feed[i].kind !== "cast") continue;
-        for (let j = i + 1; j < feed.length && feed[j].t - feed[i].t <= 1.5; j++) {
-          if ((feed[j].kind === "dmgOut" || feed[j].kind === "healOut" ||
-               feed[j].kind === "dmgIn" || feed[j].kind === "healIn") &&
-              feed[j].spell === feed[i].spell) {
-            skip.add(i);
-            break;
-          }
-        }
-      }
-      // 同一时刻的重复命中合并（±0.05s 同来源同法术）：金额相加 + ×N 标记
-      const merged = [];
-      for (const e of feed) {
-        if (skip.has(feed.indexOf(e))) continue;
-        const last = merged[merged.length - 1];
-        if (last && Math.abs(last.t - e.t) < 0.05 && last.kind === e.kind &&
-            last.src === e.src && last.tgt === e.tgt && last.spell === e.spell) {
-          last.a += e.a;
-          last.multi = (last.multi || 1) + 1;
-          last.crit = last.crit || e.crit;
-        } else {
-          merged.push({ ...e });
-        }
-      }
-      // 均衡选取：确保"受击/受治疗"不被"我的动作"挤出——强制保留
-      // 最近 3 条受击 + 2 条受治疗，其余按时间从新到旧补齐至 8 条
-      const MAXN = 8;
-      const picked = [];
-      const used = new Set();
-      const takeLast = (arr, n) => {
-        for (let i = arr.length - 1; i >= 0 && n > 0; i--) {
-          const idx = merged.indexOf(arr[i]);
-          if (idx >= 0 && !used.has(idx)) { used.add(idx); picked.push(arr[i]); n--; }
-        }
-      };
-      takeLast(merged.filter(e => e.kind === "dmgIn"), 3);
-      takeLast(merged.filter(e => e.kind === "healIn"), 2);
-      for (let i = merged.length - 1; i >= 0 && picked.length < MAXN; i--) {
-        if (!used.has(i)) { used.add(i); picked.push(merged[i]); }
-      }
-      picked.sort((x, y) => x.t - y.t);
-      const list = picked;
+      const list = feedCache.list;
       const lineH = 30, pw = 292;
       const ph = 60 + lineH * list.length;
       const px = W - pw - 12, py2 = 100;
