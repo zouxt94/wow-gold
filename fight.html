@@ -618,6 +618,13 @@ function parseLogText(text, onProgress) {
       // 血量（高级块属于 posOwner；随布局偏移同步移动）
       const hpCur = num(f[(spellBased ? 14 : 10) + chosenOff]);
       const hpMax = num(f[(spellBased ? 15 : 11) + chosenOff]);
+      // 资源（怒气/能量/法力）在 f[23]/f[24]（来源块事件才有效；可能带 "170|1" 多值格式）
+      const resCurRaw = !TGT_BLOCK_EVENTS.has(ev)
+        ? String(f[(spellBased ? 23 : 21) + chosenOff] ?? "").split("|")[0] : null;
+      const resMaxRaw = !TGT_BLOCK_EVENTS.has(ev)
+        ? String(f[(spellBased ? 24 : 22) + chosenOff] ?? "").split("|")[0] : null;
+      const resCur = resCurRaw !== null ? num(resCurRaw) : null;
+      const resMax = resMaxRaw !== null ? num(resMaxRaw) : null;
       // 标志位（info 字段：近战 0x1=暴击；法术 0x1=暴击）
       const flags = num(f[(spellBased ? 12 : 8) + chosenOff]) || 0;
       // 暴击标志（v22 实测：36字段事件在 f[35]，42字段事件在 f[38]；值 '1' 为暴击，2倍伤害已验证）
@@ -631,6 +638,8 @@ function parseLogText(text, onProgress) {
         amount, x, y, facing,
         hpCur: hpCur != null && hpCur > 0 ? hpCur : null,
         hpMax: hpMax != null && hpMax > 0 ? hpMax : null,
+        resCur: resCur != null && resCur >= 0 ? resCur : null,
+        resMax: resMax != null && resMax > 0 ? resMax : null,
         flags,
         crit, melee: !spellBased,
         posValid: posOwner != null && x != null && y != null &&
@@ -982,6 +991,7 @@ function openFight() {
   dmgNums = [];
   healNums = [];
   hpSamples = new Map();   // guid -> [{t, cur, max}]
+  resSamples = new Map();  // guid -> [{t, cur, max}] 资源
   bossCasts = [];          // 首领施法 {t, name}
   panelDmg = new Map();    // guid -> [{t, a, crit, melee, name, srcName}] 受击明细
   panelHeal = new Map();   // guid -> [{t, a, crit, name, srcName}] 受治疗明细
@@ -1017,6 +1027,22 @@ function openFight() {
       const prev = arr[arr.length - 1];
       if (!prev || prev.cur !== e.hpCur || prev.max !== e.hpMax) {
         arr.push({ t: rt, cur: e.hpCur, max: e.hpMax });
+      }
+    }
+    // 资源样本（怒气/能量/法力，仅来源块事件；按职业上限过滤个别错位字段）
+    if (e.resCur != null && e.resMax != null && e.posOwner) {
+      const cls = LOG.units.get(e.posOwner)?.class;
+      let ok;
+      if (cls === "战士") ok = e.resMax >= 500 && e.resMax <= 1500;      // 怒气上限1000
+      else if (cls === "盗贼") ok = e.resMax >= 100 && e.resMax <= 200; // 能量110
+      else ok = e.resMax >= 500 && e.resMax <= 20000;                   // 法力类
+      if (ok && e.resCur <= e.resMax) {
+        let arr = resSamples.get(e.posOwner);
+        if (!arr) { arr = []; resSamples.set(e.posOwner, arr); }
+        const prev = arr[arr.length - 1];
+        if (!prev || prev.cur !== e.resCur || prev.max !== e.resMax) {
+          arr.push({ t: rt, cur: e.resCur, max: e.resMax });
+        }
       }
     }
     if (!e.posValid || !e.amount) continue;
@@ -1343,6 +1369,7 @@ let arenaBounds = null;  // 场地边框（本场战斗全员活动范围）
 let dmgNums = [];        // 伤害跳字 {t,x,y,a,crit}
 let healNums = [];       // 治疗跳字 {t,x,y,a,crit}
 let hpSamples = new Map(); // guid -> [{t, cur, max}]
+let resSamples = new Map(); // guid -> [{t, cur, max}] 资源（怒气/能量/法力）
 let bossCasts = [];      // 首领施法播报 {t, name}
 let panelDmg = new Map();  // guid -> [{t,a,crit,melee,name,srcName}] 受击
 let panelHeal = new Map(); // guid -> [{t,a,crit,name,srcName}] 受治疗
@@ -1353,6 +1380,16 @@ let panelTotals = new Map(); // guid -> {dt,ht,dc,hc} 汇总缓存
 let feedCache = { guid: null, t: -1, list: null };  // 弹窗列表缓存
 let linkEvents = [];    // 攻击/治疗连线事件 {t, kind, src, x, y}（x,y=目标位置）
 let unitDeathTimes = new Map();  // guid -> {t: 死亡时刻, destroyed: 是否销毁(召唤物)}
+let raidFrameRects = [];  // 团队框架点击区域 [{guid,x,y,w,h}]
+let panelAnimGuid = null; // 弹窗动画：当前选中
+let panelAnimStart = 0;   // 弹窗动画起始时间戳
+
+// 职业血条颜色（游戏内风格）
+const CLASS_HP_COLOR = {
+  "战士": "#c79c6e", "盗贼": "#fff569", "牧师": "#ffffff", "圣骑士": "#f58cba",
+  "猎人": "#abd473", "萨满": "#0070de", "法师": "#69ccf0", "术士": "#9482c9",
+  "德鲁伊": "#ff7d0a",
+};
 
 function drawReplay() {
   const h1 = Math.max(200, Math.round(rpCanvas.parentElement.clientHeight));
@@ -1705,7 +1742,9 @@ function drawReplayOn(canvas, ctx, H) {
       const hp = hpAt(bs, curTime);
       if (hp) {
         const bw = Math.min(360, W - 60);
-        const bx = (W - bw) / 2, by = 14;
+        // 弹窗打开时 Boss 血条左移避让（居中于剩余区域）
+        const availW = selectedGuid ? Math.max(300, W - 372) : W;
+        const bx = (availW - bw) / 2, by = 14;
         const pct = Math.max(0, Math.min(1, hp.cur / hp.max));
         const bossName = (LOG.units.get(bossGuid)?.name || "首领").slice(0, 14);
         ctx.fillStyle = "rgba(0,0,0,0.6)";
@@ -1719,7 +1758,7 @@ function drawReplayOn(canvas, ctx, H) {
         ctx.font = "bold 11px system-ui";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(bossName + "  " + Math.round(pct * 100) + "%", W / 2, by + 8);
+        ctx.fillText(bossName + "  " + Math.round(pct * 100) + "%", availW / 2, by + 8);
         ctx.textBaseline = "alphabetic";
       }
     }
@@ -1751,39 +1790,118 @@ function drawReplayOn(canvas, ctx, H) {
     }
   }
 
-  // 选中单位事件播报列表（右侧半透明弹窗）
+  // 团队框架（左上角）：名字 + 职业色血条 + 血量绝对值/百分比 + 细资源条（怒气/能量/法力）
+  {
+    const players = [];
+    for (const [guid, arr] of posByUnit) {
+      const u = LOG.units.get(guid);
+      if (u && u.type === "player") players.push({ guid, u });
+    }
+    players.sort((a, b) => (a.u.name < b.u.name ? -1 : 1));
+    raidFrameRects = [];
+    if (players.length) {
+      const fw = 212, fx = 12, fy = 12, rowH = 40, gap = 4;
+      players.forEach((pl, i) => {
+        const y = fy + i * (rowH + gap);
+        const sel = pl.guid === selectedGuid;
+        const d = unitDeathTimes.get(pl.guid);
+        const dead = d && d.t <= curTime;
+        // 背景
+        ctx.fillStyle = sel ? "rgba(35,46,63,0.85)" : "rgba(13,17,23,0.72)";
+        ctx.fillRect(fx, y, fw, rowH);
+        ctx.strokeStyle = sel ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.14)";
+        ctx.lineWidth = sel ? 1.5 : 1;
+        ctx.strokeRect(fx, y, fw, rowH);
+        // 血条（职业色）
+        const hp = hpAt(hpSamples.get(pl.guid) || [], curTime);
+        const pct = hp && hp.max ? Math.max(0, Math.min(1, hp.cur / hp.max)) : 0;
+        const hc = CLASS_HP_COLOR[pl.u.class] || "#e76624";
+        ctx.fillStyle = dead ? "#6b7280" : hc;
+        ctx.fillRect(fx + 4, y + 4, (fw - 8) * (dead ? 0 : pct), 15);
+        ctx.strokeStyle = "rgba(0,0,0,0.65)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(fx + 4, y + 4, fw - 8, 15);
+        // 名字 + 血量绝对值/百分比
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 11px system-ui";
+        ctx.textAlign = "left";
+        ctx.fillText(shortName(pl.u.name).slice(0, 7), fx + 8, y + 15);
+        ctx.textAlign = "right";
+        const hpTxt = hp ? Math.round(hp.cur) + "/" + Math.round(hp.max) +
+                            " " + Math.round(pct * 100) + "%" : "—";
+        ctx.fillText(hpTxt, fx + fw - 6, y + 15);
+        // 资源条（细）
+        const rs = hpAt(resSamples.get(pl.guid) || [], curTime);
+        const resName = pl.u.class === "战士" ? "怒气"
+          : pl.u.class === "盗贼" ? "能量" : "法力";
+        if (rs && rs.max) {
+          const rp = Math.max(0, Math.min(1, rs.cur / rs.max));
+          ctx.fillStyle = "rgba(0,0,0,0.45)";
+          ctx.fillRect(fx + 4, y + 23, fw - 8, 6);
+          ctx.fillStyle = pl.u.class === "战士" ? "#ff5a4e"
+            : pl.u.class === "盗贼" ? "#ffe066" : "#4da6ff";
+          ctx.fillRect(fx + 4, y + 23, (fw - 8) * rp, 6);
+          ctx.fillStyle = "#dde3ea";
+          ctx.font = "9px system-ui";
+          ctx.textAlign = "right";
+          ctx.fillText(Math.round(rs.cur) + "/" + Math.round(rs.max), fx + fw - 6, y + 34);
+          ctx.textAlign = "left";
+          ctx.fillStyle = "#8b95a5";
+          ctx.fillText(resName, fx + 8, y + 34);
+        } else {
+          ctx.fillStyle = "#7d8794";
+          ctx.font = "10px system-ui";
+          ctx.textAlign = "left";
+          ctx.fillText(resName + " —", fx + 8, y + 34);
+        }
+        raidFrameRects.push({ guid: pl.guid, x: fx, y, w: fw, h: rowH });
+      });
+      ctx.textAlign = "left";
+      ctx.lineWidth = 1;
+    }
+  }
+
+  // 选中单位事件播报列表（右侧弹窗：从右滑入、紧贴右缘、上下贴满）
   if (selectedGuid) {
     const su = LOG.units.get(selectedGuid);
     if (su) {
+      // 选中变化时启动滑入动画
+      if (panelAnimGuid !== selectedGuid) {
+        panelAnimGuid = selectedGuid;
+        panelAnimStart = performance.now();
+      }
       // feed 缓存：选中不变且时间推移<0.3s 时复用上次构建结果（避免每帧重建大列表）
       if (feedCache.guid !== selectedGuid || feedCache.list === null ||
           Math.abs(feedCache.t - curTime) > 0.3) {
         feedCache = { guid: selectedGuid, t: curTime, list: buildFeedList(selectedGuid, curTime) };
       }
       const list = feedCache.list;
-      const lineH = 30, pw = 292;
-      const ph = 60 + lineH * list.length;
-      const px = W - pw - 12, py2 = 100;
+      const lineH = 36, pw = 360;
+      const ph = H;                 // 上下贴满回放区
+      const slideT = Math.min(1, (performance.now() - panelAnimStart) / 260);
+      const ease = 1 - Math.pow(1 - slideT, 3);   // 缓出
+      const px = W - pw * ease;     // 从右侧滑入，终点紧贴右缘
+      const py2 = 0;
       ctx.save();
-      ctx.fillStyle = "rgba(13,17,23,0.72)";
+      ctx.fillStyle = "rgba(13,17,23,0.78)";
       ctx.fillRect(px, py2, pw, ph);
-      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.strokeStyle = "rgba(255,255,255,0.2)";
       ctx.lineWidth = 1;
       ctx.strokeRect(px, py2, pw, ph);
       ctx.textAlign = "left";
       ctx.textBaseline = "alphabetic";
-      // 标题
+      // 标题（字号+2）
       ctx.fillStyle = "#fff";
-      ctx.font = "bold 14px system-ui";
-      ctx.fillText(shortName(su.name || "单位").slice(0, 14) + (su.class ? " · " + su.class : ""), px + 14, py2 + 22);
+      ctx.font = "bold 17px system-ui";
+      ctx.fillText(shortName(su.name || "单位").slice(0, 14) + (su.class ? " · " + su.class : ""), px + 16, py2 + 26);
       ctx.strokeStyle = "rgba(255,255,255,0.12)";
-      ctx.beginPath(); ctx.moveTo(px + 10, py2 + 34); ctx.lineTo(px + pw - 10, py2 + 34); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(px + 12, py2 + 40); ctx.lineTo(px + pw - 12, py2 + 40); ctx.stroke();
       if (!list.length) {
         ctx.fillStyle = "#7d8794";
-        ctx.font = "12px system-ui";
-        ctx.fillText("暂无战斗记录", px + 14, py2 + 56);
+        ctx.font = "14px system-ui";
+        ctx.fillText("暂无战斗记录", px + 16, py2 + 66);
       }
-      let yy = py2 + 54;
+      let yy = py2 + 62;
       for (const e of list) {
         // 第一行：时间 + 来源/目标
         let head;
@@ -1793,29 +1911,29 @@ function drawReplayOn(canvas, ctx, H) {
           head = "我 → " + (e.tgt || "?").slice(0, 8);
         }
         ctx.fillStyle = "#7d8794";
-        ctx.font = "11px system-ui";
-        ctx.fillText(fmtTime(e.t) + "  " + head, px + 14, yy + 8);
+        ctx.font = "13px system-ui";
+        ctx.fillText(fmtTime(e.t) + "  " + head, px + 16, yy + 12);
         // 第二行：动作 + 数值
         let rest;
         if (e.kind === "cast") rest = "施放「" + (e.spell || "?").slice(0, 9) + "」";
         else rest = (e.melee ? "普通攻击" : "「" + (e.spell || "?").slice(0, 8) + "」") +
                     (e.kind === "dmgIn" || e.kind === "dmgOut" ? " 造成" : " 恢复");
         ctx.fillStyle = "#c9d2de";
-        ctx.font = "11px system-ui";
+        ctx.font = "13px system-ui";
         const restW = ctx.measureText(rest).width;
-        ctx.fillText(rest, px + 14, yy + 24);
+        ctx.fillText(rest, px + 16, yy + 30);
         if (e.kind !== "cast") {
           const isHeal = e.kind === "healIn" || e.kind === "healOut";
           const amtTxt = (isHeal ? "+" : "-") + e.a.toLocaleString() +
                          (e.multi > 1 ? " ×" + e.multi : "");
           ctx.fillStyle = isHeal ? "#7ee2a0" : "#ff8f84";
-          ctx.font = "bold 12px system-ui";
-          ctx.fillText(amtTxt, px + 14 + restW + 4, yy + 24);
+          ctx.font = "bold 15px system-ui";
+          ctx.fillText(amtTxt, px + 16 + restW + 4, yy + 30);
           if (e.crit) {
             const amtW = ctx.measureText(amtTxt).width;
             ctx.fillStyle = "#ffa62e";
-            ctx.font = "bold 11px system-ui";
-            ctx.fillText("暴击", px + 14 + restW + 4 + amtW + 4, yy + 24);
+            ctx.font = "bold 13px system-ui";
+            ctx.fillText("暴击", px + 16 + restW + 4 + amtW + 4, yy + 30);
           }
         }
         yy += lineH;
@@ -1924,14 +2042,23 @@ function setupReplayPointer(canvas) {
     panState = null;   // 必须先复位，否则鼠标松开后移动仍会拖动视角
     if (!wasMoved) {
       const rect = canvas.getBoundingClientRect();
-      // 先检测是否点中了某个单位头像
-      const hit = hitTestUnit(e.clientX - rect.left, e.clientY - rect.top);
+      const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
+      // 先检测团队框架点击
+      const fr = raidFrameRects.find(r => cx >= r.x && cx <= r.x + r.w &&
+                                            cy >= r.y && cy <= r.y + r.h);
+      if (fr) {
+        selectedGuid = fr.guid;
+        drawReplay();
+        return;
+      }
+      // 再检测是否点中了某个单位头像
+      const hit = hitTestUnit(cx, cy);
       if (hit) {
         selectedGuid = hit;
         drawReplay();
         return;
       }
-      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const ratio = Math.max(0, Math.min(1, cx / rect.width));
       curTime = ratio * curDur;
       updateReadout(); drawTimeline(); drawReplay();
     }
