@@ -974,6 +974,13 @@ function openFight() {
     const bu = LOG.units.get(bossGuid);
     if (bu) bu.name = fight.name || bu.name;
   }
+  // 分身单位（如复仇化身）：25% 血量阶段出现，血条显示在 Boss 血条下方
+  cloneGuid = null;
+  for (const g of pm.enemies) {
+    if (g === bossGuid) continue;
+    const nm = LOG.units.get(g)?.name || "";
+    if (/化身/.test(nm)) { cloneGuid = g; break; }
+  }
   // 场地边框：本场战斗全员位置完整范围 + 外扩 15 码（保证所有人都在框内）
   arenaBounds = null;
   {
@@ -1012,7 +1019,7 @@ function openFight() {
     }
     const rt = e.t - t0f;
     if (bossGuid && e.src === bossGuid && e.type === "SPELL_CAST_SUCCESS" && e.spellName) {
-      bossCasts.push({ t: rt, name: e.spellName });
+      bossCasts.push({ t: rt, name: e.spellName, tgt: e.tgt });
     }
     // 玩家自己的动作：施法（含对谁施放）
     if (e.type === "SPELL_CAST_SUCCESS" && e.src && LOG.units.get(e.src)?.type === "player") {
@@ -1064,7 +1071,7 @@ function openFight() {
         arr.push({ t: rt, tgtName: shortName(u?.name || "").slice(0, 12),
                    name: e.spellName, a: e.amount, crit: e.crit });
       }
-      linkEvents.push({ t: rt, kind: "heal", src: e.src, x: e.x, y: e.y });
+      linkEvents.push({ t: rt, kind: "heal", src: e.src, tgt: e.tgt, x: e.x, y: e.y });
     } else if (DAMAGE_EVENTS.has(e.type)) {
       if (tgtIsPlayer || tgtIsBoss) {
         dmgNums.push({ t: rt, x: e.x, y: e.y, a: e.amount, crit: e.crit });
@@ -1080,7 +1087,7 @@ function openFight() {
         arr.push({ t: rt, tgtName: shortName(u?.name || "").slice(0, 12),
                    name: e.spellName, melee: e.melee, a: e.amount, crit: e.crit });
       }
-      linkEvents.push({ t: rt, kind: "dmg", src: e.src, x: e.x, y: e.y });
+      linkEvents.push({ t: rt, kind: "dmg", src: e.src, tgt: e.tgt, x: e.x, y: e.y });
     }
   }
   // 游标从第一个位置记录时刻开始，避免打开时地图空白
@@ -1088,6 +1095,8 @@ function openFight() {
   for (const arr of posByUnit.values()) {
     if (arr.length && arr[0].t < firstT) firstT = arr[0].t;
   }
+  // Boss 攻击列表（威胁箭头用）
+  bossAtkList = linkEvents.filter(e => e.src === bossGuid && e.kind === "dmg");
   curTime = Number.isFinite(firstT) ? Math.min(firstT, curDur) : 0;
   viewBounds = null;  // 重置视野
   viewZoom = 1;
@@ -1365,6 +1374,7 @@ let lastViewB = null;    // 上次绘制的视野范围
 let fsOpen = false;      // 全屏回放
 let panState = null;
 let bossGuid = null;     // 首领（敌方单位中位置点最多者）
+let cloneGuid = null;    // 首领分身（如复仇化身）
 let arenaBounds = null;  // 场地边框（本场战斗全员活动范围）
 let dmgNums = [];        // 伤害跳字 {t,x,y,a,crit}
 let healNums = [];       // 治疗跳字 {t,x,y,a,crit}
@@ -1378,7 +1388,8 @@ let panelDmgOut = new Map(); // guid -> [{t,tgtName,name,melee,a,crit}] 造成�
 let panelHealOut = new Map(); // guid -> [{t,tgtName,name,a,crit}] 给予的治疗
 let panelTotals = new Map(); // guid -> {dt,ht,dc,hc} 汇总缓存
 let feedCache = { guid: null, t: -1, list: null };  // 弹窗列表缓存
-let linkEvents = [];    // 攻击/治疗连线事件 {t, kind, src, x, y}（x,y=目标位置）
+let linkEvents = [];    // 攻击/治疗连线事件 {t, kind, src, tgt, x, y}（x,y=目标位置）
+let bossAtkList = [];   // Boss 攻击事件 {t, tgt}（威胁箭头用）
 let unitDeathTimes = new Map();  // guid -> {t: 死亡时刻, destroyed: 是否销毁(召唤物)}
 let raidFrameRects = [];  // 团队框架点击区域 [{guid,x,y,w,h}]
 let panelAnimGuid = null; // 弹窗动画：当前选中
@@ -1764,7 +1775,38 @@ function drawReplayOn(canvas, ctx, H) {
     }
   }
 
-  // 首领技能播报（血条下方，最近 2.5 秒内施放）
+  // 分身血条（Boss 血条下方；出现后才显示——需快速击杀阶段）
+  if (cloneGuid) {
+    const carr = posByUnit.get(cloneGuid);
+    if (carr && carr.length && curTime >= carr[0].t) {
+      const cs = hpSamples.get(cloneGuid);
+      if (cs && cs.length) {
+        const chp = hpAt(cs, curTime);
+        if (chp) {
+          const cw = Math.min(300, W - 60);
+          const availW2 = selectedGuid ? Math.max(300, W - 372) : W;
+          const cx2 = (availW2 - cw) / 2, cy2 = 40;
+          const cpct = Math.max(0, Math.min(1, chp.cur / chp.max));
+          const cname = (LOG.units.get(cloneGuid)?.name || "分身").slice(0, 12);
+          ctx.fillStyle = "rgba(0,0,0,0.6)";
+          ctx.fillRect(cx2 - 2, cy2 - 2, cw + 4, 16);
+          ctx.fillStyle = "#ff8a5c";
+          ctx.fillRect(cx2, cy2, cw * cpct, 12);
+          ctx.strokeStyle = "rgba(255,255,255,0.35)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(cx2, cy2, cw, 12);
+          ctx.fillStyle = "#fff";
+          ctx.font = "bold 10px system-ui";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(cname + "  " + Math.round(cpct * 100) + "%", availW2 / 2, cy2 + 6);
+          ctx.textBaseline = "alphabetic";
+        }
+      }
+    }
+  }
+
+  // 首领技能播报（分身血条下方，最近 2.5 秒内施放）
   if (bossCasts.length) {
     let latest = null;
     for (const c of bossCasts) {
@@ -1775,7 +1817,7 @@ function drawReplayOn(canvas, ctx, H) {
       const label = "⚠ " + latest.name;
       ctx.font = "bold 14px system-ui";
       const tw = ctx.measureText(label).width;
-      const px = (W - tw) / 2 - 16, py2 = 52;
+      const px = (W - tw) / 2 - 16, py2 = 78;
       const age = (curTime - latest.t) / 2.5;
       ctx.save();
       ctx.globalAlpha = Math.max(0, 1 - age * 0.6);
@@ -1801,6 +1843,13 @@ function drawReplayOn(canvas, ctx, H) {
     raidFrameRects = [];
     if (players.length) {
       const fw = 212, fx = 12, fy = 12, rowH = 40, gap = 4;
+      // 威胁：红箭头 = Boss 正在攻击（3秒内最近一次），橙箭头 = Boss 技能点名（4秒内最近一次）
+      let atkTgt = null, spellTgt = null;
+      const ba = latestAt(bossAtkList, curTime);
+      if (ba && curTime - ba.t <= 3) atkTgt = ba.tgt;
+      const bc = latestAt(bossCasts, curTime);
+      if (bc && curTime - bc.t <= 4 && bc.tgt &&
+          LOG.units.get(bc.tgt)?.type === "player") spellTgt = bc.tgt;
       players.forEach((pl, i) => {
         const y = fy + i * (rowH + gap);
         const sel = pl.guid === selectedGuid;
@@ -1855,6 +1904,21 @@ function drawReplayOn(canvas, ctx, H) {
           ctx.fillText(resName + " —", fx + 8, y + 34);
         }
         raidFrameRects.push({ guid: pl.guid, x: fx, y, w: fw, h: rowH });
+        // 威胁箭头（框体右侧）：红 = Boss 攻击中，橙 = Boss 技能点名
+        if (pl.guid === atkTgt || pl.guid === spellTgt) {
+          const ax = fx + fw + 7;
+          const arrow = (color, ay) => {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.moveTo(ax, ay - 5);
+            ctx.lineTo(ax, ay + 5);
+            ctx.lineTo(ax + 7, ay);
+            ctx.closePath();
+            ctx.fill();
+          };
+          if (pl.guid === atkTgt) arrow("#ff4d4d", y + 14);
+          if (pl.guid === spellTgt) arrow("#ffa62e", y + 27);
+        }
       });
       ctx.textAlign = "left";
       ctx.lineWidth = 1;
