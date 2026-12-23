@@ -1369,36 +1369,10 @@ function drawReplayOn(canvas, ctx, H) {
   ctx.fillStyle = "#0e1116";
   ctx.fillRect(0, 0, W, H);
 
-  // 视野：取当前时刻 ±15 秒窗口内的位置，剔除离群点（2-98分位），随时间滑动
-  const t0 = curTime;
-  const pts = [];
-  for (const arr of posByUnit.values()) {
-    if (!arr.length) continue;
-    // 二分定位窗口起点（第一个 >= t0-15 的位置），避免从头全量扫描
-    let lo = 0, hi = arr.length - 1, from = 0;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (arr[mid].t < t0 - 15) { from = mid + 1; lo = mid + 1; }
-      else hi = mid - 1;
-    }
-    for (let i = from; i < arr.length; i++) {
-      const p = arr[i];
-      if (p.t > t0 + 15) break;
-      pts.push(p);
-    }
-  }
-  let b = null;
-  if (pts.length >= 5) {
-    const xs = pts.map(p => p.x).sort((a, c) => a - c);
-    const ys = pts.map(p => p.y).sort((a, c) => a - c);
-    const q = (a, r) => a[Math.max(0, Math.min(a.length - 1, Math.floor(a.length * r)))];
-    b = { minX: q(xs, 0.02), maxX: q(xs, 0.98), minY: q(ys, 0.02), maxY: q(ys, 0.98) };
-    // 最小视野跨度，避免全员站桩时过度放大
-    if (b.maxX - b.minX < 24) { const c = (b.maxX + b.minX) / 2; b.minX = c - 12; b.maxX = c + 12; }
-    if (b.maxY - b.minY < 24) { const c = (b.maxY + b.minY) / 2; b.minY = c - 12; b.maxY = c + 12; }
-  }
+  // 固定场景：以场地边框（全员完整范围）为唯一视野，不跟随任何单位移动
+  let b = arenaBounds ? { ...arenaBounds } : null;
   if (!b) {
-    // 窗口内没点：用全场范围兜底
+    // 兜底：全场范围
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const arr of posByUnit.values()) {
       for (const p of arr) {
@@ -1409,54 +1383,22 @@ function drawReplayOn(canvas, ctx, H) {
     if (!Number.isFinite(minX)) { minX = 0; maxX = 1; minY = 0; maxY = 1; }
     b = { minX, maxX, minY, maxY };
   }
-  // 镜头锁定 Boss：以 Boss 当前位置为视野中心（Boss 始终在画面中央）
-  if (bossGuid) {
-    const bp = posAt(posByUnit.get(bossGuid), curTime);
-    if (bp) {
-      const bw = b.maxX - b.minX, bh = b.maxY - b.minY;
-      b = { minX: bp.x - bw / 2, maxX: bp.x + bw / 2,
-            minY: bp.y - bh / 2, maxY: bp.y + bh / 2 };
-    }
-  }
-  // 保证所有人可见：视野扩展至包含所有单位当前位置（含死亡未消失者；未出现的不算）
-  for (const [guid, arr] of posByUnit) {
-    if (!arr.length || curTime < arr[0].t) continue;
-    const d = unitDeathTimes.get(guid);
-    if (d && d.destroyed && d.t <= curTime) continue;
-    const p = posAt(arr, curTime, LOG.units.get(guid)?.type === "player" ? 12 : 3);
-    if (!p) continue;
-    if (p.x < b.minX) b.minX = p.x;
-    if (p.x > b.maxX) b.maxX = p.x;
-    if (p.y < b.minY) b.minY = p.y;
-    if (p.y > b.maxY) b.maxY = p.y;
-  }
-  // 边缘留白 12%，单位不贴边
+  // 横板化：按画布宽高比扩展较窄的一边，边框铺满回放窗口
   {
-    const rx = (b.maxX - b.minX) * 0.12, ry = (b.maxY - b.minY) * 0.12;
-    b.minX -= rx; b.maxX += rx; b.minY -= ry; b.maxY += ry;
-  }
-  // 平滑过渡 + 迟滞：视野中心偏移>4码 或 尺寸变化>25% 才更新，杜绝逐帧微晃
-  if (!viewBounds) {
-    viewBounds = b;
-  } else {
-    const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
-    const cx0 = (viewBounds.minX + viewBounds.maxX) / 2, cy0 = (viewBounds.minY + viewBounds.maxY) / 2;
-    const dc = Math.hypot(cx - cx0, cy - cy0);
-    const w0 = viewBounds.maxX - viewBounds.minX, h0 = viewBounds.maxY - viewBounds.minY;
-    const w1 = b.maxX - b.minX, h1 = b.maxY - b.minY;
-    const ds = Math.max(Math.abs(w1 - w0) / w0, Math.abs(h1 - h0) / h0);
-    if (dc > 4 || ds > 0.25) {
-      const k = dc > 200 ? 1 : 0.12;   // 大幅跳变直接吸附，否则缓慢平滑
-      viewBounds = {
-        minX: viewBounds.minX + (b.minX - viewBounds.minX) * k,
-        maxX: viewBounds.maxX + (b.maxX - viewBounds.maxX) * k,
-        minY: viewBounds.minY + (b.minY - viewBounds.minY) * k,
-        maxY: viewBounds.maxY + (b.maxY - viewBounds.maxY) * k,
-      };
+    const cAspect = W / Math.max(1, H);
+    const bw = b.maxX - b.minX, bh = b.maxY - b.minY;
+    const bAspect = bw / Math.max(1, bh);
+    if (bAspect < cAspect) {
+      const targetW = bh * cAspect;
+      const cx = (b.minX + b.maxX) / 2;
+      b = { minX: cx - targetW / 2, maxX: cx + targetW / 2, minY: b.minY, maxY: b.maxY };
+    } else {
+      const targetH = bw / cAspect;
+      const cy = (b.minY + b.maxY) / 2;
+      b = { minX: b.minX, maxX: b.maxX, minY: cy - targetH / 2, maxY: cy + targetH / 2 };
     }
-    // 否则保持当前视野不动
   }
-  b = viewBounds;
+  viewBounds = null;  // 固定场景无需平滑
   // 手动缩放（滚轮）
   if (viewZoom > 1) {
     const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
@@ -1484,10 +1426,10 @@ function drawReplayOn(canvas, ctx, H) {
   lastViewO = { ox, oy };
   function toPx(x, y) { return [ox + x * scale, oy + y * scale]; }
 
-  // 场地边框（数据驱动：本场战斗全员活动范围，2-98分位）
-  if (arenaBounds) {
-    const [ax0, ay0] = toPx(arenaBounds.minX, arenaBounds.minY);
-    const [ax1, ay1] = toPx(arenaBounds.maxX, arenaBounds.maxY);
+  // 场地边框（横板：与当前视野一致，铺满回放窗口）
+  if (b) {
+    const [ax0, ay0] = toPx(b.minX, b.minY);
+    const [ax1, ay1] = toPx(b.maxX, b.maxY);
     ctx.fillStyle = "rgba(255,255,255,0.028)";
     ctx.fillRect(ax0, ay0, ax1 - ax0, ay1 - ay0);
     ctx.strokeStyle = "rgba(255,255,255,0.25)";
@@ -1565,25 +1507,47 @@ function drawReplayOn(canvas, ctx, H) {
     let r = type === "npc" ? 9 : type === "pet" ? 5 : 10;   // 玩家基础 10px
     if (isBoss) r = 12;
     if (isSel) r += 3;
-    ctx.beginPath();
-    ctx.arc(px, py, r, 0, Math.PI * 2);
-    if (dead) ctx.fillStyle = "#6b7280";                    // 死亡：灰色
-    else if (owned) ctx.fillStyle = "#8a8f98";              // 宠物/图腾：灰
-    else if (isEnemy) {
-      const nm = u?.name || "";
-      if (/之魂|影子/.test(nm)) ctx.fillStyle = "#b388ff";  // 影子：紫
-      else if (/化身/.test(nm)) ctx.fillStyle = "#ff8a5c";  // 分身：橙红
-      else ctx.fillStyle = "#ec4647";                       // 怪物：红
+    if (isBoss) {
+      // Boss 用箭头图标：指向朝向（攻击方向）
+      const s2 = r + 5;
+      const f0 = p.f != null ? p.f : 0;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(f0);
+      ctx.beginPath();
+      ctx.moveTo(s2, 0);
+      ctx.lineTo(-s2 * 0.75, -s2 * 0.75);
+      ctx.lineTo(-s2 * 0.3, 0);
+      ctx.lineTo(-s2 * 0.75, s2 * 0.75);
+      ctx.closePath();
+      ctx.fillStyle = dead ? "#6b7280" : "#ec4647";
+      ctx.fill();
+      ctx.strokeStyle = isSel ? "#fff" : "rgba(0,0,0,0.65)";
+      ctx.lineWidth = isSel ? 2 : 1.5;
+      ctx.stroke();
+      ctx.restore();
+      ctx.lineWidth = 1;
+    } else {
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      if (dead) ctx.fillStyle = "#6b7280";                    // 死亡：灰色
+      else if (owned) ctx.fillStyle = "#8a8f98";              // 宠物/图腾：灰
+      else if (isEnemy) {
+        const nm = u?.name || "";
+        if (/之魂|影子/.test(nm)) ctx.fillStyle = "#b388ff";  // 影子：紫
+        else if (/化身/.test(nm)) ctx.fillStyle = "#ff8a5c";  // 分身：橙红
+        else ctx.fillStyle = "#ec4647";                       // 怪物：红
+      }
+      else if (type === "player") {
+        const ci = CLASS_INFO[u.class] || { c: "#e76624" };   // 玩家：职业色
+        ctx.fillStyle = isSel ? "#338ced" : ci.c;
+      } else ctx.fillStyle = "#9c9c9c";
+      ctx.fill();
+      ctx.strokeStyle = isSel ? "#fff" : "rgba(0,0,0,0.6)";
+      ctx.lineWidth = isSel ? 2 : 1;
+      ctx.stroke();
+      ctx.lineWidth = 1;
     }
-    else if (type === "player") {
-      const ci = CLASS_INFO[u.class] || { c: "#e76624" };   // 玩家：职业色
-      ctx.fillStyle = isSel ? "#338ced" : ci.c;
-    } else ctx.fillStyle = "#9c9c9c";
-    ctx.fill();
-    ctx.strokeStyle = isSel ? "#fff" : "rgba(0,0,0,0.6)";
-    ctx.lineWidth = isSel ? 2 : 1;
-    ctx.stroke();
-    ctx.lineWidth = 1;
     // 死亡标记：小叉（所有死亡单位）
     if (dead && type !== "pet") {
       ctx.strokeStyle = "#c0392b";
@@ -1635,8 +1599,8 @@ function drawReplayOn(canvas, ctx, H) {
         ctx.textBaseline = "alphabetic";
       }
     }
-    // 朝向箭头
-    if (p.f != null) {
+    // 朝向箭头（Boss 已用箭头图标，不再画朝向线）
+    if (p.f != null && !isBoss) {
       const fx = px + Math.cos(p.f) * (r + 8), fy = py + Math.sin(p.f) * (r + 8);
       ctx.strokeStyle = "rgba(255,255,255,0.8)";
       ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(fx, fy); ctx.stroke();
@@ -1688,15 +1652,19 @@ function drawReplayOn(canvas, ctx, H) {
       const dist = Math.hypot(x1 - x0, y1 - y0);
       if (dist < 6 || dist > 900) continue;   // 太近/视野外不画
       const age = (curTime - e.t) / 0.8;
-      const alpha = (1 - age) * (e.kind === "heal" ? 0.5 : 0.42);
+      // 怪物攻击玩家的线加粗高亮；玩家/治疗线细一些
+      const srcU = LOG.units.get(e.src);
+      const fromNpc = srcU && srcU.type === "npc";
       ctx.strokeStyle = e.kind === "heal"
-        ? `rgba(61,220,102,${alpha.toFixed(2)})`
-        : `rgba(255,90,78,${alpha.toFixed(2)})`;
-      ctx.lineWidth = e.kind === "heal" ? 1.6 : 1.2;
+        ? `rgba(61,220,102,${((1 - age) * (fromNpc ? 0.5 : 0.5)).toFixed(2)})`
+        : (fromNpc
+            ? `rgba(255,80,66,${((1 - age) * 0.65).toFixed(2)})`
+            : `rgba(255,90,78,${((1 - age) * 0.4).toFixed(2)})`);
+      ctx.lineWidth = e.kind === "heal" ? 1.6 : (fromNpc ? 3 : 1.2);
       ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
       // 目标端小点
       ctx.fillStyle = ctx.strokeStyle;
-      ctx.beginPath(); ctx.arc(x1, y1, 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x1, y1, fromNpc ? 3.2 : 2.2, 0, Math.PI * 2); ctx.fill();
     }
     ctx.lineWidth = 1;
   }
