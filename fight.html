@@ -964,7 +964,7 @@ function openFight() {
     const bu = LOG.units.get(bossGuid);
     if (bu) bu.name = fight.name || bu.name;
   }
-  // 场地边框：本场战斗全员位置范围（2-98分位，剔除离群点）
+  // 场地边框：本场战斗全员位置完整范围 + 外扩 15 码（保证所有人都在框内）
   arenaBounds = null;
   {
     const xs = [], ys = [];
@@ -973,8 +973,8 @@ function openFight() {
     }
     if (xs.length >= 10) {
       xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
-      const q = (a, r) => a[Math.max(0, Math.min(a.length - 1, Math.floor(a.length * r)))];
-      arenaBounds = { minX: q(xs, 0.02), maxX: q(xs, 0.98), minY: q(ys, 0.02), maxY: q(ys, 0.98) };
+      arenaBounds = { minX: xs[0] - 15, maxX: xs[xs.length - 1] + 15,
+                      minY: ys[0] - 15, maxY: ys[ys.length - 1] + 15 };
     }
   }
   // 跳字事件：伤害/治疗弹跳数字；血量样本：每个单位 HP 随时间
@@ -1417,8 +1417,9 @@ function drawReplayOn(canvas, ctx, H) {
             minY: bp.y - bh / 2, maxY: bp.y + bh / 2 };
     }
   }
-  // 保证所有人可见：视野扩展至包含所有单位当前位置（含死亡未消失者）
+  // 保证所有人可见：视野扩展至包含所有单位当前位置（含死亡未消失者；未出现的不算）
   for (const [guid, arr] of posByUnit) {
+    if (!arr.length || curTime < arr[0].t) continue;
     const d = unitDeathTimes.get(guid);
     if (d && d.destroyed && d.t <= curTime) continue;
     const p = posAt(arr, curTime);
@@ -1544,6 +1545,9 @@ function drawReplayOn(canvas, ctx, H) {
   // 单位圆点
   let labelIdx = 0;
   for (const [guid, arr] of posByUnit) {
+    if (!arr.length) continue;
+    // 出现以后才显示：第一条位置记录时刻前（如 Boss 25% 才召唤的分身/影子）不画
+    if (curTime < arr[0].t) continue;
     const p = posAt(arr, curTime);
     if (!p) continue;
     const u = LOG.units.get(guid);
