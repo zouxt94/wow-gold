@@ -279,8 +279,9 @@ const HEAL_EVENTS = new Set(["SPELL_HEAL", "SPELL_PERIODIC_HEAL"]);
 // 其余事件（施法/能量/平砍SWING_DAMAGE）高级块记录的是"来源"位置
 const TGT_BLOCK_EVENTS = new Set(["SPELL_DAMAGE", "RANGE_DAMAGE", "SPELL_PERIODIC_DAMAGE",
   "SPELL_MISSED", "DAMAGE_SHIELD", "DAMAGE_SPLIT", "ENVIRONMENTAL_DAMAGE",
-  "SPELL_ABSORBED", "SPELL_INSTAKILL", "SWING_DAMAGE_LANDED",
-  "SPELL_HEAL", "SPELL_PERIODIC_HEAL"]);
+  "SPELL_ABSORBED", "SPELL_INSTAKILL", "SWING_DAMAGE_LANDED", "SWING_DAMAGE",
+  "SPELL_HEAL", "SPELL_PERIODIC_HEAL",
+  "SPELL_ENERGIZE", "SPELL_PERIODIC_ENERGIZE"]);
 
 // 乱码还原：字段文本 -> GBK字节(查表) -> UTF-8解码（整串解码，部分坏字节产生�）
 function fixFieldText(s) {
@@ -316,9 +317,11 @@ const BOSS_NAMES = {
 // 职业识别：标志性技能/增益的法术ID -> 职业（经典服ID + 本服日志实测ID）
 // 职业识别：本服实测技能ID（权重高）+ 经典ID（权重低，可能撞号）
 const VERIFIED_CLASS_SPELLS = {
-  // 战士（古道长生实测）
+  // 战士（古道长生/瞎打发卡实测）
   11566: "战士", 2565: "战士", 11601: "战士", 23924: "战士", 11554: "战士",
-  1240289: "战士", 355: "战士",
+  1240289: "战士", 355: "战士", 1680: "战士", 23894: "战士", 11567: "战士",
+  20662: "战士", 1329555: "战士", 2458: "战士", 2457: "战士", 20569: "战士",
+  11585: "战士", 11597: "战士",
   // 猎人（董事长王小蒙/鲁达实测）
   75: "猎人", 2643: "猎人", 20906: "猎人", 20904: "猎人", 14325: "猎人",
   13555: "猎人", 14322: "猎人", 14287: "猎人", 6150: "猎人", 2974: "猎人",
@@ -334,6 +337,13 @@ const VERIFIED_CLASS_SPELLS = {
   // 术士/德鲁伊（首日志实测）
   31818: "术士", 11689: "术士",
   9858: "德鲁伊", 1328622: "德鲁伊", 768: "德鲁伊",
+  // 圣骑士（孙好人实测）
+  10333: "圣骑士", 20271: "圣骑士", 1239570: "圣骑士", 20924: "圣骑士",
+  20423: "圣骑士", 4987: "圣骑士", 10329: "圣骑士", 20357: "圣骑士",
+  1310994: "圣骑士", 25894: "圣骑士", 10321: "圣骑士",
+  // 盗贼（著名潜行演员实测）
+  1241584: "盗贼", 11300: "盗贼", 1329549: "盗贼", 6774: "盗贼", 8643: "盗贼",
+  1787: "盗贼", 11305: "盗贼", 22756: "盗贼", 11290: "盗贼", 1769: "盗贼",
 };
 const CLASSIC_CLASS_SPELLS = {
   6673: "战士", 469: "战士", 78: "战士",
@@ -761,10 +771,14 @@ function buildPositions(data, fight) {
   }
   for (const arr of map.values()) arr.sort((a, b) => a.t - b.t);
   // 过滤"路过单位"：日志会混入全服其他玩家的事件（每人只有几个位置点，散布整张地图），
-  // 真正参战的单位在本场有大量位置记录（实测参战者 26~565 点，路过者 ≤24 点）
+  // 真正参战的单位在本场有大量位置记录（实测参战者 26~565 点，路过者 ≤24 点）。
+  // 例外：Boss 召唤物（分身/影子/雕像类）名字匹配模式时豁免，保证它们可见
+  const SUMMON_RE = /之魂|化身|影子|雕像|分身/;
   const MIN_PTS = 25;
   for (const [guid, arr] of [...map.entries()]) {
-    if (arr.length < MIN_PTS) {
+    const un = data.units.get(guid);
+    const isSummon = un && un.type === "npc" && SUMMON_RE.test(un.name || "");
+    if (arr.length < MIN_PTS && !isSummon) {
       map.delete(guid);
       players.delete(guid);
       enemies.delete(guid);
@@ -794,6 +808,13 @@ function latestAt(arr, t) {
     else hi = mid - 1;
   }
   return ans >= 0 ? arr[ans] : null;
+}
+
+// 名字简化："小-阎王-PvP-CN" → "小"；无 -PvP- 格式的原样返回
+function shortName(name) {
+  if (!name) return name;
+  const m = /^(.+?)-.+?-PvP-/.exec(name);
+  return m ? m[1] : name;
 }
 
 // 构建选中单位的播报列表：合并五路事件（受击/受治疗/施法/造成伤害/给予治疗）
@@ -968,6 +989,7 @@ function openFight() {
   panelHealOut = new Map();// guid -> [{t, tgtName, name, a, crit}]
   panelTotals = new Map();
   feedCache = { guid: null, t: -1, list: null };
+  linkEvents = [];
   unitDeathTimes = new Map();
   const t0f = fight.start || 0;
   for (const e of fight.events) {
@@ -986,7 +1008,7 @@ function openFight() {
       let arr = panelCast.get(e.src);
       if (!arr) { arr = []; panelCast.set(e.src, arr); }
       arr.push({ t: rt, name: e.spellName,
-                 tgtName: (LOG.units.get(e.tgt)?.name || "").slice(0, 12) });
+                 tgtName: shortName(LOG.units.get(e.tgt)?.name || "").slice(0, 12) });
     }
     if (e.hpCur != null && e.posOwner) {
       let arr = hpSamples.get(e.posOwner);
@@ -1000,7 +1022,7 @@ function openFight() {
     const u = LOG.units.get(e.tgt);
     const tgtIsPlayer = u && u.type === "player";
     const tgtIsBoss = bossGuid != null && e.tgt === bossGuid;
-    const srcName = (LOG.units.get(e.src)?.name || "").slice(0, 16);
+    const srcName = shortName(LOG.units.get(e.src)?.name || "").slice(0, 16);
     const srcIsPlayer = LOG.units.get(e.src)?.type === "player";
     if (HEAL_EVENTS.has(e.type)) {
       if (tgtIsPlayer) {
@@ -1012,9 +1034,10 @@ function openFight() {
       if (srcIsPlayer) {
         let arr = panelHealOut.get(e.src);
         if (!arr) { arr = []; panelHealOut.set(e.src, arr); }
-        arr.push({ t: rt, tgtName: (u?.name || "").slice(0, 12),
+        arr.push({ t: rt, tgtName: shortName(u?.name || "").slice(0, 12),
                    name: e.spellName, a: e.amount, crit: e.crit });
       }
+      linkEvents.push({ t: rt, kind: "heal", src: e.src, x: e.x, y: e.y });
     } else if (DAMAGE_EVENTS.has(e.type)) {
       if (tgtIsPlayer || tgtIsBoss) {
         dmgNums.push({ t: rt, x: e.x, y: e.y, a: e.amount, crit: e.crit });
@@ -1027,9 +1050,10 @@ function openFight() {
       if (srcIsPlayer) {
         let arr = panelDmgOut.get(e.src);
         if (!arr) { arr = []; panelDmgOut.set(e.src, arr); }
-        arr.push({ t: rt, tgtName: (u?.name || "").slice(0, 12),
+        arr.push({ t: rt, tgtName: shortName(u?.name || "").slice(0, 12),
                    name: e.spellName, melee: e.melee, a: e.amount, crit: e.crit });
       }
+      linkEvents.push({ t: rt, kind: "dmg", src: e.src, x: e.x, y: e.y });
     }
   }
   // 游标从第一个位置记录时刻开始，避免打开时地图空白
@@ -1067,7 +1091,7 @@ function renderStats() {
     const u = LOG.units.get(r.guid);
     const cls = u && u.class ? u.class : (r.type === "pet" ? "宠物" : "—");
     html += `<tr class="${r.guid === selectedGuid ? "selrow" : ""}" data-g="${r.guid}">
-      <td>${r.name}</td><td>${cls}</td><td>${r.type === "pet" ? "宠物" : "玩家"}</td>
+      <td>${shortName(r.name)}</td><td>${cls}</td><td>${r.type === "pet" ? "宠物" : "玩家"}</td>
       <td class="num">${fmtNum(r.damage)}</td><td class="num">${fmtNum(r.dps)}</td>
       <td class="num">${fmtNum(r.heal)}</td><td class="num">${fmtNum(r.hps)}</td>
       <td class="num">${fmtNum(r.taken)}</td><td class="num">${r.deaths}</td>
@@ -1121,9 +1145,9 @@ function renderDeaths() {
     return;
   }
   el.innerHTML = `<ul>` + deaths.map(d =>
-    `<li><b>${d.name}</b> ${fmtTime(d.t - (LOG.fights[curFightIdx].start || 0))} 死亡 ·
+    `<li><b>${shortName(d.name)}</b> ${fmtTime(d.t - (LOG.fights[curFightIdx].start || 0))} 死亡 ·
      前5秒承伤 ${fmtNum(d.total)}（${d.top.map(h =>
-       `${LOG.units.get(h.src)?.name || "?"} ${h.spellName || h.spell} ${fmtNum(h.amount)}`).join("、") || "无记录"}）</li>`
+       `${shortName(LOG.units.get(h.src)?.name || "?")} ${h.spellName || h.spell} ${fmtNum(h.amount)}`).join("、") || "无记录"}）</li>`
   ).join("") + `</ul>`;
 }
 
@@ -1229,7 +1253,7 @@ function drawTimeline() {
     p.fillStyle = text2;
     p.font = "11px system-ui";
     p.textAlign = "right";
-    p.fillText(r.name.slice(0, 14), 78, y + laneH - 3);
+    p.fillText(shortName(r.name).slice(0, 14), 78, y + laneH - 3);
     p.textAlign = "left";
     const g = r.guid;
     let maxV = 0;
@@ -1326,6 +1350,7 @@ let panelDmgOut = new Map(); // guid -> [{t,tgtName,name,melee,a,crit}] 造成�
 let panelHealOut = new Map(); // guid -> [{t,tgtName,name,a,crit}] 给予的治疗
 let panelTotals = new Map(); // guid -> {dt,ht,dc,hc} 汇总缓存
 let feedCache = { guid: null, t: -1, list: null };  // 弹窗列表缓存
+let linkEvents = [];    // 攻击/治疗连线事件 {t, kind, src, x, y}（x,y=目标位置）
 let unitDeathTimes = new Map();  // guid -> {t: 死亡时刻, destroyed: 是否销毁(召唤物)}
 
 function drawReplay() {
@@ -1516,46 +1541,6 @@ function drawReplayOn(canvas, ctx, H) {
   // 背景地图图 → 已改为纯边框（无需地图图）
   $("#calibBtn").style.display = "none";
 
-  // 全员轨迹（窗口内最近50个点；首领加粗；死亡后轨迹截止）
-  for (const [guid, arr] of posByUnit) {
-    if (!arr.length) continue;
-    const u = LOG.units.get(guid);
-    const isEnemy = enemyGuids.has(guid);
-    const isSel = guid === selectedGuid;
-    const isBoss = guid === bossGuid;
-    const d = unitDeathTimes.get(guid);
-    const dTime = d ? d.t : null;
-    ctx.strokeStyle = isSel ? "rgba(51,140,237,0.75)"
-      : isBoss ? "rgba(236,70,71,0.65)"
-      : isEnemy ? "rgba(236,70,71,0.28)" : "rgba(231,102,36,0.25)";
-    ctx.lineWidth = isBoss ? 3.5 : isSel ? 3 : 1.5;
-    ctx.beginPath();
-    let started = false, count = 0;
-    let prev = null;
-    // 二分定位 curTime 前最后一个位置点，从那里往前取（避免从尾部全量扫描）
-    let lo = 0, hi = arr.length - 1, idx = -1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (arr[mid].t <= curTime) { idx = mid; lo = mid + 1; }
-      else hi = mid - 1;
-    }
-    for (let i = idx; i >= 0 && count < 50; i--) {
-      const p = arr[i];
-      if (dTime != null && p.t > dTime) continue;   // 死亡后不再有轨迹
-      if (curTime - p.t > 15) break;
-      // 大跳变断线（传送/换边不连线，避免乱线）
-      if (prev && Math.hypot(p.x - prev.x, p.y - prev.y) > 40) {
-        started = false;
-      }
-      const [px, py] = toPx(p.x, p.y);
-      if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
-      prev = p;
-      count++;
-    }
-    if (count > 1) ctx.stroke();
-    ctx.lineWidth = 1;
-  }
-
   // 单位圆点
   let labelIdx = 0;
   for (const [guid, arr] of posByUnit) {
@@ -1578,7 +1563,12 @@ function drawReplayOn(canvas, ctx, H) {
     ctx.arc(px, py, r, 0, Math.PI * 2);
     if (dead) ctx.fillStyle = "#6b7280";                    // 死亡：灰色
     else if (owned) ctx.fillStyle = "#8a8f98";              // 宠物/图腾：灰
-    else if (isEnemy) ctx.fillStyle = "#ec4647";            // 怪物：红
+    else if (isEnemy) {
+      const nm = u?.name || "";
+      if (/之魂|影子/.test(nm)) ctx.fillStyle = "#b388ff";  // 影子：紫
+      else if (/化身/.test(nm)) ctx.fillStyle = "#ff8a5c";  // 分身：橙红
+      else ctx.fillStyle = "#ec4647";                       // 怪物：红
+    }
     else if (type === "player") {
       const ci = CLASS_INFO[u.class] || { c: "#e76624" };   // 玩家：职业色
       ctx.fillStyle = isSel ? "#338ced" : ci.c;
@@ -1652,7 +1642,7 @@ function drawReplayOn(canvas, ctx, H) {
       ctx.fillStyle = "#fff";
       ctx.font = "11px system-ui";
       ctx.textAlign = "center";
-      ctx.fillText((u?.name || guid).slice(0, 12), px, py + r + 16 + off);
+      ctx.fillText(shortName(u?.name || guid).slice(0, 12), px, py + r + 16 + off);
       if (u && u.type === "player" && !dead) {
         const ps = hpSamples.get(guid);
         if (ps && ps.length) {
@@ -1669,6 +1659,40 @@ function drawReplayOn(canvas, ctx, H) {
         }
       }
     }
+  }
+
+  // 攻击/治疗连线：谁对谁（0.8 秒窗口渐隐；红=攻击，绿=治疗；含分身/影子）
+  if (linkEvents.length) {
+    const win0 = curTime - 0.8;
+    let lo = 0, hi = linkEvents.length - 1, from = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (linkEvents[mid].t < win0) { from = mid + 1; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    for (let i = from; i < linkEvents.length; i++) {
+      const e = linkEvents[i];
+      if (e.t > curTime) break;
+      const srcArr = posByUnit.get(e.src);
+      if (!srcArr) continue;
+      const sp = posAt(srcArr, e.t);
+      if (!sp) continue;
+      const [x0, y0] = toPx(sp.x, sp.y);
+      const [x1, y1] = toPx(e.x, e.y);
+      const dist = Math.hypot(x1 - x0, y1 - y0);
+      if (dist < 6 || dist > 900) continue;   // 太近/视野外不画
+      const age = (curTime - e.t) / 0.8;
+      const alpha = (1 - age) * (e.kind === "heal" ? 0.5 : 0.42);
+      ctx.strokeStyle = e.kind === "heal"
+        ? `rgba(61,220,102,${alpha.toFixed(2)})`
+        : `rgba(255,90,78,${alpha.toFixed(2)})`;
+      ctx.lineWidth = e.kind === "heal" ? 1.6 : 1.2;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      // 目标端小点
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.beginPath(); ctx.arc(x1, y1, 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.lineWidth = 1;
   }
 
   // 伤害/治疗跳字：目标附近弹跳上升的数字（新的画在上层）
@@ -1777,7 +1801,7 @@ function drawReplayOn(canvas, ctx, H) {
       // 标题
       ctx.fillStyle = "#fff";
       ctx.font = "bold 14px system-ui";
-      ctx.fillText((su.name || "单位").slice(0, 14) + (su.class ? " · " + su.class : ""), px + 14, py2 + 22);
+      ctx.fillText(shortName(su.name || "单位").slice(0, 14) + (su.class ? " · " + su.class : ""), px + 14, py2 + 22);
       ctx.strokeStyle = "rgba(255,255,255,0.12)";
       ctx.beginPath(); ctx.moveTo(px + 10, py2 + 34); ctx.lineTo(px + pw - 10, py2 + 34); ctx.stroke();
       if (!list.length) {
