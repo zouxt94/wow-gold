@@ -120,6 +120,35 @@ canvas { display: block; width: 100%; }
 .replay-wrap { position: relative; background: #101318; border-radius: 10px; overflow: hidden; height: 52vh; min-height: 360px; }
 .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); margin-top: 8px; }
 .legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+/* 功能说明弹窗 */
+.help-overlay {
+  position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.55);
+  display: flex; align-items: center; justify-content: center;
+}
+.help-overlay[hidden] { display: none; }
+.help-box {
+  width: min(760px, 92vw); max-height: 86vh; overflow-y: auto;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 14px;
+  padding: 22px 28px; box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+}
+.help-box h2 { font-size: 20px; margin: 0 0 4px; }
+.help-box h3 { font-size: 15px; margin: 18px 0 8px; color: var(--accent); }
+.help-box p, .help-box li { font-size: 14px; line-height: 1.7; color: var(--text-primary); }
+.help-box ul { margin: 4px 0; padding-left: 20px; }
+.help-box .legend-row { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 14px; }
+.help-box .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; }
+.help-box .sw.circ { border-radius: 50%; }
+.help-box .kbd {
+  display: inline-block; background: var(--chip-bg); border: 1px solid var(--border);
+  border-radius: 5px; padding: 0 6px; font-size: 12px; color: var(--text-secondary);
+  margin: 0 2px;
+}
+.help-close {
+  float: right; background: var(--chip-bg); border: 1px solid var(--border);
+  border-radius: 8px; color: var(--text-primary); padding: 6px 16px;
+  font-size: 14px; cursor: pointer; font-family: inherit;
+}
+.help-close:hover { border-color: var(--axis); }
 .time-readout { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); }
 .phase-row { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 4px 0; }
 .phase-swatch { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
@@ -153,9 +182,58 @@ canvas { display: block; width: 100%; }
   <header>
     <h1>战斗复盘</h1>
     <span class="sub">魔兽世界:无限 · 全部在本机浏览器解析，日志不会上传</span>
+    <button class="icon-btn" id="helpBtn" title="使用方式、功能与图例">❓ 功能说明</button>
     <span class="spacer"></span>
     <a class="back" href="./">← 返回面板</a>
   </header>
+
+  <!-- 功能说明弹窗 -->
+  <div class="help-overlay" id="helpOverlay" hidden>
+    <div class="help-box">
+      <button class="help-close" id="helpClose">✕ 关闭</button>
+      <h2>❓ 战斗复盘功能说明</h2>
+      <p>在浏览器本地解析《魔兽世界:无限》高级战斗日志（WoWCombatLog*.txt），复现整场首领战的站位、输出、治疗与威胁变化。<b>日志全程不离开你的电脑</b>。</p>
+
+      <h3>一、使用方式</h3>
+      <ul>
+        <li><b>打开日志</b>：把 <span class="kbd">WoWCombatLog*.txt</span> 拖入页面（游戏设置里开启"高级战斗日志"后，文件在 <span class="kbd">World of Warcraft\_forever_\Logs\</span>）</li>
+        <li><b>选择战斗</b>：点日志中的战斗列表，自动识别每场首领战（含灭团重打）</li>
+        <li><b>播放</b>：点 <span class="kbd">▶ 播放</span> 或按 <span class="kbd">空格</span>；倍速 0.5x~4x；拖动时间轴/点击回放画面可跳时间</li>
+        <li><b>视角</b>：拖拽平移 · 滚轮缩放（1x~8x）· <span class="kbd">重置视野</span> 一键还原 · <span class="kbd">⛶ 全屏回放</span> 大窗口</li>
+        <li><b>选中单位</b>：点击回放中的头像 / 左侧团队框架 / 下方数据表，右侧弹出该单位的战斗播报</li>
+        <li><b>分段</b>：点 <span class="kbd">标记分段</span> 在当前时刻打点，方便分段复盘（可删除）</li>
+        <li><b>微信传输乱码</b>：页面内置还原，直接拖入即可</li>
+      </ul>
+
+      <h3>二、主要功能</h3>
+      <ul>
+        <li><b>统计面板</b>：每人总伤害/DPS/治疗/HPS/承伤/死亡/活跃时间，点表头排序，点人看技能构成</li>
+        <li><b>站位回放</b>：固定俯视场景 + 25码网格，职业头像、朝向箭头、平滑走位（Boss 闪现保持瞬移）</li>
+        <li><b>团队框架</b>：仿游戏内框架——职业色血条、名字+血量绝对值与百分比、怒气/能量/法力细条</li>
+        <li><b>威胁箭头</b>：框架右侧红箭头=正在被 Boss 攻击，橙箭头=被 Boss 技能点名</li>
+        <li><b>Boss 信息</b>：顶部血条+技能播报；25% 血量召唤的分身在血条下方单独显示血条</li>
+        <li><b>攻击/治疗连线</b>：红线=攻击（怪打人的线更粗更亮），绿线=治疗，0.8 秒渐隐</li>
+        <li><b>伤害/治疗跳字</b>：目标头顶飘数字，暴击橙色加大带"!"</li>
+        <li><b>播报弹窗</b>：选中单位的"谁打我/我打谁/谁奶我/我奶谁"实时列表（含暴击、同刻连击×N）</li>
+        <li><b>死亡回顾</b>：死亡时刻前 5 秒承伤来源；死亡单位头像变灰+红叉</li>
+        <li><b>召唤物</b>：分身/影子/雕像按名字自动识别，出场后才显示</li>
+      </ul>
+
+      <h3>三、图例</h3>
+      <div class="legend-row"><span class="sw circ" style="background:#ec4647"></span><b>首领</b>：红色箭头图标，箭头指向攻击方向；死亡变灰</div>
+      <div class="legend-row"><span class="sw circ" style="background:#ff8a5c"></span><b>分身</b>（如复仇化身）：橙红圆点，顶部独立血条</div>
+      <div class="legend-row"><span class="sw circ" style="background:#b388ff"></span><b>影子</b>（如复仇之魂）：紫色圆点</div>
+      <div class="legend-row"><span class="sw circ" style="background:#9c9c9c"></span><b>宠物/图腾</b>：灰色圆点</div>
+      <div class="legend-row"><span class="sw circ" style="background:#c79c6e"></span><b>玩家</b>：职业色头像 —— 战士土黄 / 盗贼黄 / 牧师白 / 圣骑粉 / 猎人绿 / 萨满蓝 / 法师浅蓝 / 术士紫 / 德鲁伊橙；死亡变灰+红叉</div>
+      <div class="legend-row"><span class="sw" style="background:#ff4d4d"></span><b>红色箭头</b>（框架右侧）：正在被 Boss 攻击</div>
+      <div class="legend-row"><span class="sw" style="background:#ffa62e"></span><b>橙色箭头</b>（框架右侧）：被 Boss 技能点名</div>
+      <div class="legend-row"><span class="sw" style="background:rgba(255,80,66,0.9)"></span><b>红色连线</b>：攻击（怪打人更粗更亮）　<span class="sw" style="background:rgba(61,220,102,0.9)"></span><b>绿色连线</b>：治疗</div>
+      <div class="legend-row"><span class="sw" style="background:#ff6b5e"></span><b>伤害跳字</b>（目标头顶）　<span class="sw" style="background:#3ddc66"></span><b>治疗跳字</b>　<span class="sw" style="background:#ffa62e"></span><b>暴击跳字</b>（加大带"!"）</div>
+      <div class="legend-row"><span class="sw" style="background:#ff5a4e"></span><b>怒气条</b>　<span class="sw" style="background:#ffe066"></span><b>能量条</b>　<span class="sw" style="background:#4da6ff"></span><b>法力条</b>（团队框架内细条）</div>
+      <div class="legend-row"><span class="sw" style="background:rgba(255,255,255,0.25);border:1px dashed rgba(255,255,255,0.4)"></span><b>场地边框</b>：本场战斗全员活动范围（横板，铺满回放窗口）</div>
+      <p style="color:var(--text-secondary);font-size:13px;margin-top:14px">提示：日志文件建议用微信"文件"方式原样发送，避免复制粘贴造成乱码（乱码也能自动还原，但个别字符可能丢失）。</p>
+    </div>
+  </div>
 
   <div class="drop card" id="dropZone">
     <div class="big">拖入战斗日志文件，或点击选择</div>
@@ -2029,6 +2107,15 @@ $("#playBtn").onclick = () => {
   $("#fsPlayBtn").textContent = $("#playBtn").textContent;
   if (playing) { lastFrame = performance.now(); requestAnimationFrame(tick); }
 };
+// 功能说明弹窗
+$("#helpBtn").onclick = () => { $("#helpOverlay").hidden = false; };
+$("#helpClose").onclick = () => { $("#helpOverlay").hidden = true; };
+$("#helpOverlay").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) $("#helpOverlay").hidden = true;   // 点遮罩关闭
+});
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && !$("#helpOverlay").hidden) $("#helpOverlay").hidden = true;
+});
 // 空格键：暂停/继续
 window.addEventListener("keydown", (e) => {
   if (e.code !== "Space") return;
