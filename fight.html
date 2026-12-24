@@ -196,7 +196,10 @@ canvas { display: block; width: 100%; }
 
       <h3>一、使用方式</h3>
       <ul>
-        <li><b>打开日志</b>：把 <span class="kbd">WoWCombatLog*.txt</span> 拖入页面（游戏设置里开启"高级战斗日志"后，文件在 <span class="kbd">World of Warcraft\_forever_\Logs\</span>）</li>
+        <li><b>第一步 · 开设置</b>：游戏内 <span class="kbd">Esc</span> → 系统设置 → 网络 → 勾选<b>"高级战斗日志"</b>（一次性设置，站位坐标全靠它）</li>
+        <li><b>第二步 · 开始录制</b>：开打前在聊天框输入 <span class="kbd">/combatlog</span>，会提示"战斗记录已开启"</li>
+        <li><b>第三步 · 结束录制</b>：打完后再输入一次 <span class="kbd">/combatlog</span>（同一条命令，再输一次即停止记录）</li>
+        <li><b>第四步 · 找文件</b>：去 <span class="kbd">World of Warcraft\_forever_\Logs\</span> 文件夹，把最新生成的 <span class="kbd">WoWCombatLog*.txt</span> 拖入本页面</li>
         <li><b>选择战斗</b>：点日志中的战斗列表，自动识别每场首领战（含灭团重打）</li>
         <li><b>播放</b>：点 <span class="kbd">▶ 播放</span> 或按 <span class="kbd">空格</span>；倍速 0.5x~4x；拖动时间轴/点击回放画面可跳时间</li>
         <li><b>视角</b>：拖拽平移 · 滚轮缩放（1x~8x）· <span class="kbd">重置视野</span> 一键还原 · <span class="kbd">⛶ 全屏回放</span> 大窗口</li>
@@ -237,7 +240,7 @@ canvas { display: block; width: 100%; }
 
   <div class="drop card" id="dropZone">
     <div class="big">拖入战斗日志文件，或点击选择</div>
-    <div class="hint">文件位置：World of Warcraft\_forever_\Logs\WoWCombatLog*.txt · 需在游戏设置里开启"高级战斗日志"</div>
+    <div class="hint">录制方法：游戏设置里开启"高级战斗日志" → 开打前聊天框输入 /combatlog 开始 → 打完再输一次结束 → 去 World of Warcraft\_forever_\Logs\ 找 WoWCombatLog*.txt 拖进来</div>
     <input type="file" id="fileInput" accept=".txt,text/plain" hidden>
     <div class="progress" id="parseProgress" hidden><div></div></div>
     <div class="hint" id="parseStatus"></div>
